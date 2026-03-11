@@ -1,0 +1,439 @@
+<?php
+
+use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\Auth\DeviceRegistrationController;
+use App\Http\Controllers\Clientes\ClienteModuloController;
+use App\Http\Controllers\Configuracion\AlmacenController;
+use App\Http\Controllers\Configuracion\BiopagoConfiguracionController;
+use App\Http\Controllers\Configuracion\CashCloseTicketController;
+use App\Http\Controllers\Configuracion\IgtfReglaController;
+use App\Http\Controllers\Configuracion\ImpuestoController;
+use App\Http\Controllers\Configuracion\ListaPrecioController;
+use App\Http\Controllers\Configuracion\MasterCatalogController;
+use App\Http\Controllers\Configuracion\MetodoPagoController;
+use App\Http\Controllers\Configuracion\PosEquipoComercialController;
+use App\Http\Controllers\Configuracion\ImpresoraPosController;
+use App\Http\Controllers\Configuracion\ProductoCategoriaController;
+use App\Http\Controllers\Configuracion\SerieCorrelativoController;
+use App\Http\Controllers\Configuracion\SucursalController;
+use App\Http\Controllers\Configuracion\TasaCambioController;
+use App\Http\Controllers\Configuracion\TicketTermicoController;
+use App\Http\Controllers\Configuracion\TiendaOnlineController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Inventario\ComponenteController;
+use App\Http\Controllers\Inventario\EquipoMonitorController;
+use App\Http\Controllers\Inventario\MovimientoController;
+use App\Http\Controllers\Inventario\ProductoController;
+use App\Http\Controllers\Inventario\ProveedorController;
+use App\Http\Controllers\Inventario\LectorRemotoController;
+use App\Http\Controllers\Inventario\StockController;
+use App\Http\Controllers\Inventario\TransferenciaController;
+use App\Http\Controllers\Sistema\ModuloController;
+use App\Http\Controllers\Tienda\TiendaPublicController;
+use App\Http\Controllers\Ventas\CarritoWebPosController;
+use App\Http\Controllers\Ventas\CobrosPagosController;
+use App\Http\Controllers\Ventas\HistorialCierreZController;
+use App\Http\Controllers\Ventas\VentaAdminController;
+use App\Http\Controllers\Ventas\VentaPanelController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('tienda')->group(function (): void {
+    Route::get('/s/{slug}', [TiendaPublicController::class, 'storefront'])->name('tienda.public.storefront');
+    Route::get('/api/s/{slug}/catalogo', [TiendaPublicController::class, 'catalog'])->name('tienda.public.api.catalog');
+    Route::post('/api/s/{slug}/carrito/sync', [TiendaPublicController::class, 'sync'])->name('tienda.public.api.sync');
+    Route::post('/api/s/{slug}/carrito/guardar', [TiendaPublicController::class, 'save'])->name('tienda.public.api.save');
+    Route::get('/api/s/{slug}/carrito/estado', [TiendaPublicController::class, 'status'])->name('tienda.public.api.status');
+});
+
+Route::middleware('guest')->group(function (): void {
+    Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
+    Route::post('/login', [AuthenticatedSessionController::class, 'store'])
+        ->name('login.store')
+        ->middleware('throttle:6,1');
+});
+
+Route::middleware('auth')->group(function (): void {
+    Route::get('/registro-equipo', [DeviceRegistrationController::class, 'create'])->name('device.register');
+    Route::post('/registro-equipo', [DeviceRegistrationController::class, 'store'])->name('device.register.store');
+    
+    Route::middleware('equipo.registrado')->group(function (): void {
+        Route::get('/', DashboardController::class)->name('dashboard');
+
+    Route::get('/ventas', [VentaPanelController::class, 'index'])->name('ventas.panel.index');
+    Route::get('/ventas/administracion', [VentaAdminController::class, 'index'])->name('ventas.admin.index');
+    Route::get('/ventas/administracion/borradores/lista', [VentaAdminController::class, 'draftList'])
+        ->name('ventas.admin.drafts.list');
+    Route::get('/ventas/administracion/borradores/{venta}', [VentaAdminController::class, 'draftShow'])
+        ->whereNumber('venta')
+        ->name('ventas.admin.drafts.show');
+    Route::post('/ventas/administracion/borradores/{venta}/transferir', [VentaAdminController::class, 'transferDraft'])
+        ->whereNumber('venta')
+        ->name('ventas.admin.drafts.transfer');
+    Route::post('/ventas/administracion/borradores/{venta}/secure-delete', [VentaAdminController::class, 'secureDeleteDraft'])
+        ->whereNumber('venta')
+        ->name('ventas.admin.drafts.secure-delete');
+    Route::get('/ventas/lista', [VentaPanelController::class, 'list'])->name('ventas.panel.list');
+    Route::get('/ventas/opciones', [VentaPanelController::class, 'options'])->name('ventas.panel.options');
+    Route::get('/ventas/caja/estado', [VentaPanelController::class, 'cashStatus'])->name('ventas.panel.cash.status');
+    Route::post('/ventas/caja/abrir', [VentaPanelController::class, 'openCash'])->name('ventas.panel.cash.open');
+    Route::post('/ventas/caja/cerrar', [VentaPanelController::class, 'closeCash'])->name('ventas.panel.cash.close');
+    Route::get('/ventas/caja/{sesion}/ticket-cierre', [VentaPanelController::class, 'cashCloseBrowserPrint'])
+        ->whereNumber('sesion')
+        ->name('ventas.panel.cash.close.browser');
+    Route::get('/ventas/caja/{sesion}/reporte', [VentaPanelController::class, 'cashCloseReport'])
+        ->whereNumber('sesion')
+        ->name('ventas.panel.cash.close.report');
+    Route::post('/ventas/clientes', [VentaPanelController::class, 'storeCustomer'])->name('ventas.panel.customers.store');
+    Route::post('/ventas/reservas/sync', [VentaPanelController::class, 'syncReservations'])->name('ventas.panel.reservas.sync');
+    Route::get('/ventas/stock/live', [VentaPanelController::class, 'liveStock'])->name('ventas.panel.stock.live');
+    Route::get('/ventas/carritos-web/lista', [CarritoWebPosController::class, 'list'])->name('ventas.carritos-web.list');
+    Route::get('/ventas/carritos-web/{carrito}', [CarritoWebPosController::class, 'show'])
+        ->whereNumber('carrito')
+        ->name('ventas.carritos-web.show');
+    Route::post('/ventas/carritos-web/{carrito}/abrir', [CarritoWebPosController::class, 'open'])
+        ->whereNumber('carrito')
+        ->name('ventas.carritos-web.open');
+    Route::put('/ventas/carritos-web/{carrito}/sync', [CarritoWebPosController::class, 'sync'])
+        ->whereNumber('carrito')
+        ->name('ventas.carritos-web.sync');
+    Route::post('/ventas/carritos-web/{carrito}/liberar', [CarritoWebPosController::class, 'release'])
+        ->whereNumber('carrito')
+        ->name('ventas.carritos-web.release');
+    Route::post('/ventas/carritos-web/{carrito}/secure-delete', [CarritoWebPosController::class, 'secureDelete'])
+        ->whereNumber('carrito')
+        ->name('ventas.carritos-web.secure-delete');
+    Route::get('/ventas/creditos/lista', [VentaPanelController::class, 'creditList'])
+        ->name('ventas.creditos.list');
+    Route::get('/ventas/creditos/{credito}', [VentaPanelController::class, 'creditShow'])
+        ->whereNumber('credito')
+        ->name('ventas.creditos.show');
+    Route::post('/ventas/creditos/{credito}/abrir', [VentaPanelController::class, 'creditOpen'])
+        ->whereNumber('credito')
+        ->name('ventas.creditos.open');
+    Route::post('/ventas/creditos/{credito}/liberar', [VentaPanelController::class, 'creditRelease'])
+        ->whereNumber('credito')
+        ->name('ventas.creditos.release');
+    Route::post('/ventas/creditos/{credito}/abonar', [VentaPanelController::class, 'creditPay'])
+        ->whereNumber('credito')
+        ->name('ventas.creditos.pay');
+    Route::post('/ventas/creditos/{credito}/secure-cancel', [VentaAdminController::class, 'secureCancelCredit'])
+        ->whereNumber('credito')
+        ->name('ventas.creditos.secure-cancel');
+    Route::post('/ventas/finalizar', [VentaPanelController::class, 'finalize'])->name('ventas.panel.finalize');
+    Route::post('/ventas/{venta}/imprimir', [VentaPanelController::class, 'print'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.print');
+    Route::get('/ventas/{venta}/ticket-termico', [VentaPanelController::class, 'browserPrint'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.print.browser');
+    Route::post('/ventas/secure-exit', [VentaPanelController::class, 'secureExit'])->name('ventas.panel.secure-exit');
+    Route::post('/ventas/{venta}/secure-delete', [VentaPanelController::class, 'secureDeleteDraft'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.secure-delete');
+    Route::post('/ventas/{venta}/transferir', [VentaPanelController::class, 'transferDraft'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.transfer');
+    Route::get('/ventas/{venta}', [VentaPanelController::class, 'show'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.show');
+    Route::post('/ventas', [VentaPanelController::class, 'store'])->name('ventas.panel.store');
+    Route::put('/ventas/{venta}', [VentaPanelController::class, 'update'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.update');
+    Route::post('/ventas/{venta}/emitir', [VentaPanelController::class, 'emit'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.emit');
+    Route::post('/ventas/{venta}/unlock', [VentaPanelController::class, 'unlockDraft'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.unlock');
+    Route::delete('/ventas/{venta}', [VentaPanelController::class, 'destroy'])
+        ->whereNumber('venta')
+        ->name('ventas.panel.destroy');
+    Route::get('/ventas/documentos', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'ventas-documentos')
+        ->name('ventas.documentos.index');
+    Route::get('/ventas/pagos', [CobrosPagosController::class, 'index'])
+        ->name('ventas.pagos.index');
+    Route::get('/ventas/pagos/opciones', [CobrosPagosController::class, 'options'])
+        ->name('ventas.pagos.options');
+    Route::get('/ventas/pagos/lista', [CobrosPagosController::class, 'list'])
+        ->name('ventas.pagos.list');
+    Route::get('/ventas/pagos/detalle/{tab}/{id}', [CobrosPagosController::class, 'detail'])
+        ->where('tab', 'pagos|abonos')
+        ->whereNumber('id')
+        ->name('ventas.pagos.detail');
+    Route::get('/ventas/pagos/export.csv', [CobrosPagosController::class, 'exportCsv'])
+        ->name('ventas.pagos.export');
+    Route::get('/ventas/cierre-z', [HistorialCierreZController::class, 'index'])
+        ->name('ventas.cierre-z.index');
+    Route::get('/ventas/cierre-z/opciones', [HistorialCierreZController::class, 'options'])
+        ->name('ventas.cierre-z.options');
+    Route::get('/ventas/cierre-z/lista', [HistorialCierreZController::class, 'list'])
+        ->name('ventas.cierre-z.list');
+    Route::get('/ventas/cierre-z/export.csv', [HistorialCierreZController::class, 'exportCsv'])
+        ->name('ventas.cierre-z.export');
+    Route::get('/ventas/cierre-z/{sesion}', [HistorialCierreZController::class, 'show'])
+        ->whereNumber('sesion')
+        ->name('ventas.cierre-z.show');
+    Route::post('/ventas/cierre-z/{sesion}/reimprimir', [HistorialCierreZController::class, 'reprint'])
+        ->whereNumber('sesion')
+        ->name('ventas.cierre-z.reprint');
+    Route::get('/ventas/cierre-z/{sesion}/ticket', [HistorialCierreZController::class, 'ticket'])
+        ->whereNumber('sesion')
+        ->name('ventas.cierre-z.ticket');
+    Route::get('/ventas/cierre-z/{sesion}/reporte', [HistorialCierreZController::class, 'report'])
+        ->whereNumber('sesion')
+        ->name('ventas.cierre-z.report');
+    Route::get('/ventas/notas', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'ventas-notas')
+        ->name('ventas.notas.index');
+    Route::get('/ventas/igtf', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'ventas-igtf')
+        ->name('ventas.igtf.index');
+
+    Route::redirect('/proveedores', '/inventario/proveedores')->name('proveedores.index');
+
+    Route::get('/servicios', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'servicios-panel')
+        ->name('servicios.index');
+
+    Route::get('/seguridad/usuarios', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'seguridad-usuarios')
+        ->name('seguridad.usuarios.index');
+    Route::get('/seguridad/roles', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'seguridad-roles')
+        ->name('seguridad.roles.index');
+    Route::get('/seguridad/auditoria', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'seguridad-auditoria')
+        ->name('seguridad.auditoria.index');
+    Route::get('/seguridad/intentos-acceso', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'seguridad-throttle')
+        ->name('seguridad.throttle.index');
+
+    Route::get('/reportes/ventas', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'reportes-ventas')
+        ->name('reportes.ventas.index');
+    Route::get('/reportes/inventario', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'reportes-inventario')
+        ->name('reportes.inventario.index');
+    Route::get('/reportes/finanzas', [ModuloController::class, 'index'])
+        ->defaults('modulo', 'reportes-finanzas')
+        ->name('reportes.finanzas.index');
+
+    Route::get('/productos', [ProductoController::class, 'index'])->name('productos.index');
+    Route::get('/productos/lista', [ProductoController::class, 'list'])->name('productos.list');
+    Route::get('/productos/opciones', [ProductoController::class, 'options'])->name('productos.options');
+    Route::get('/productos/{producto}', [ProductoController::class, 'show'])->name('productos.show');
+    Route::post('/productos', [ProductoController::class, 'store'])->name('productos.store');
+    Route::put('/productos/{producto}', [ProductoController::class, 'update'])->name('productos.update');
+    Route::delete('/productos/{producto}', [ProductoController::class, 'destroy'])->name('productos.destroy');
+
+    Route::get('/inventario/componentes', [ComponenteController::class, 'index'])
+        ->name('inventario.componentes.index');
+    Route::get('/inventario/componentes/lista', [ComponenteController::class, 'list'])
+        ->name('inventario.componentes.list');
+    Route::get('/inventario/componentes/opciones', [ComponenteController::class, 'options'])
+        ->name('inventario.componentes.options');
+    Route::post('/inventario/componentes', [ComponenteController::class, 'store'])
+        ->name('inventario.componentes.store');
+    Route::put('/inventario/componentes/{componente}', [ComponenteController::class, 'update'])
+        ->name('inventario.componentes.update');
+    Route::delete('/inventario/componentes/{componente}', [ComponenteController::class, 'destroy'])
+        ->name('inventario.componentes.destroy');
+    Route::get('/inventario/stock', [StockController::class, 'index'])
+        ->name('inventario.stock.index');
+    Route::get('/inventario/stock/lista', [StockController::class, 'list'])
+        ->name('inventario.stock.list');
+    Route::get('/inventario/stock/opciones', [StockController::class, 'options'])
+        ->name('inventario.stock.options');
+    Route::post('/inventario/stock', [StockController::class, 'store'])
+        ->name('inventario.stock.store');
+    Route::put('/inventario/stock/{almacen}/{producto}', [StockController::class, 'update'])
+        ->whereNumber('almacen')
+        ->whereNumber('producto')
+        ->name('inventario.stock.update');
+    Route::delete('/inventario/stock/{almacen}/{producto}', [StockController::class, 'destroy'])
+        ->whereNumber('almacen')
+        ->whereNumber('producto')
+        ->name('inventario.stock.destroy');
+    Route::get('/inventario/movimientos', [MovimientoController::class, 'index'])
+        ->name('inventario.movimientos.index');
+    Route::get('/inventario/movimientos/lista', [MovimientoController::class, 'list'])
+        ->name('inventario.movimientos.list');
+    Route::get('/inventario/movimientos/opciones', [MovimientoController::class, 'options'])
+        ->name('inventario.movimientos.options');
+    Route::post('/inventario/movimientos', [MovimientoController::class, 'store'])
+        ->name('inventario.movimientos.store');
+    Route::put('/inventario/movimientos/{movimiento}', [MovimientoController::class, 'update'])
+        ->whereNumber('movimiento')
+        ->name('inventario.movimientos.update');
+    Route::delete('/inventario/movimientos/{movimiento}', [MovimientoController::class, 'destroy'])
+        ->whereNumber('movimiento')
+        ->name('inventario.movimientos.destroy');
+    Route::get('/inventario/transferencias', [TransferenciaController::class, 'index'])
+        ->name('inventario.transferencias.index');
+    Route::get('/inventario/transferencias/lista', [TransferenciaController::class, 'list'])
+        ->name('inventario.transferencias.list');
+    Route::get('/inventario/transferencias/opciones', [TransferenciaController::class, 'options'])
+        ->name('inventario.transferencias.options');
+    Route::post('/inventario/transferencias', [TransferenciaController::class, 'store'])
+        ->name('inventario.transferencias.store');
+    Route::put('/inventario/transferencias/{transferencia}', [TransferenciaController::class, 'update'])
+        ->whereNumber('transferencia')
+        ->name('inventario.transferencias.update');
+    Route::delete('/inventario/transferencias/{transferencia}', [TransferenciaController::class, 'destroy'])
+        ->whereNumber('transferencia')
+        ->name('inventario.transferencias.destroy');
+    Route::get('/inventario/proveedores', [ProveedorController::class, 'index'])
+        ->name('inventario.proveedores.index');
+    Route::get('/inventario/proveedores/lista', [ProveedorController::class, 'list'])
+        ->name('inventario.proveedores.list');
+    Route::get('/inventario/proveedores/opciones', [ProveedorController::class, 'options'])
+        ->name('inventario.proveedores.options');
+    Route::get('/inventario/proveedores/{proveedor}/productos', [ProveedorController::class, 'products'])
+        ->whereNumber('proveedor')
+        ->name('inventario.proveedores.products');
+    Route::post('/inventario/proveedores', [ProveedorController::class, 'store'])
+        ->name('inventario.proveedores.store');
+    Route::put('/inventario/proveedores/{proveedor}', [ProveedorController::class, 'update'])
+        ->whereNumber('proveedor')
+        ->name('inventario.proveedores.update');
+    Route::delete('/inventario/proveedores/{proveedor}', [ProveedorController::class, 'destroy'])
+        ->whereNumber('proveedor')
+        ->name('inventario.proveedores.destroy');
+    Route::get('/inventario/lector-remoto', [LectorRemotoController::class, 'index'])
+        ->name('inventario.lector-remoto.index');
+    Route::get('/inventario/equipos-monitor', [EquipoMonitorController::class, 'index'])
+        ->name('inventario.equipos-monitor.index');
+    Route::get('/inventario/equipos-monitor/lista', [EquipoMonitorController::class, 'list'])
+        ->name('inventario.equipos-monitor.list');
+    Route::patch('/inventario/equipos-monitor/{equipo}/nombre', [EquipoMonitorController::class, 'updateName'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.rename');
+    Route::get('/inventario/lector-remoto/equipos', [LectorRemotoController::class, 'equipos'])
+        ->name('inventario.lector-remoto.equipos');
+    Route::post('/inventario/lector-remoto/sesiones', [LectorRemotoController::class, 'createSession'])
+        ->name('inventario.lector-remoto.sesiones.store');
+    Route::get('/inventario/lector-remoto/sesiones/estado', [LectorRemotoController::class, 'status'])
+        ->name('inventario.lector-remoto.sesiones.status');
+    Route::post('/inventario/lector-remoto/sesiones/cerrar', [LectorRemotoController::class, 'closeSession'])
+        ->name('inventario.lector-remoto.sesiones.cerrar');
+    Route::post('/inventario/lector-remoto/sesiones/conectar', [LectorRemotoController::class, 'connect'])
+        ->name('inventario.lector-remoto.sesiones.conectar');
+    Route::post('/inventario/lector-remoto/sesiones/heartbeat', [LectorRemotoController::class, 'heartbeat'])
+        ->name('inventario.lector-remoto.sesiones.heartbeat');
+    Route::post('/inventario/lector-remoto/sesiones/scan', [LectorRemotoController::class, 'scan'])
+        ->name('inventario.lector-remoto.sesiones.scan');
+    Route::post('/inventario/lector-remoto/sesiones/desconectar', [LectorRemotoController::class, 'disconnect'])
+        ->name('inventario.lector-remoto.sesiones.desconectar');
+    Route::get('/inventario/lector-remoto/desktop/eventos', [LectorRemotoController::class, 'desktopEvents'])
+        ->name('inventario.lector-remoto.desktop.eventos');
+
+    Route::get('/clientes', [ClienteModuloController::class, 'index'])
+        ->defaults('modulo', 'maestro')
+        ->name('clientes.maestro.index');
+    Route::get('/clientes/ventas', [ClienteModuloController::class, 'index'])
+        ->defaults('modulo', 'ventas')
+        ->name('clientes.ventas.index');
+    Route::get('/clientes/pagos', [ClienteModuloController::class, 'index'])
+        ->defaults('modulo', 'pagos')
+        ->name('clientes.pagos.index');
+    Route::get('/clientes/documentos-fiscales', [ClienteModuloController::class, 'index'])
+        ->defaults('modulo', 'documentos')
+        ->name('clientes.documentos.index');
+    Route::get('/clientes/notas', [ClienteModuloController::class, 'index'])
+        ->defaults('modulo', 'notas')
+        ->name('clientes.notas.index');
+
+    Route::get('/configuracion/sucursales', [SucursalController::class, 'index'])->name('config.sucursales.index');
+    Route::get('/configuracion/sucursales/lista', [SucursalController::class, 'list'])->name('config.sucursales.list');
+    Route::post('/configuracion/sucursales', [SucursalController::class, 'store'])->name('config.sucursales.store');
+    Route::put('/configuracion/sucursales/{sucursal}', [SucursalController::class, 'update'])->name('config.sucursales.update');
+    Route::delete('/configuracion/sucursales/{sucursal}', [SucursalController::class, 'destroy'])->name('config.sucursales.destroy');
+
+    Route::get('/configuracion/almacenes/lista', [AlmacenController::class, 'list'])->name('config.almacenes.list');
+    Route::get('/configuracion/almacenes/sucursales', [AlmacenController::class, 'branches'])->name('config.almacenes.sucursales');
+    Route::post('/configuracion/almacenes', [AlmacenController::class, 'store'])->name('config.almacenes.store');
+    Route::put('/configuracion/almacenes/{almacen}', [AlmacenController::class, 'update'])->name('config.almacenes.update');
+    Route::delete('/configuracion/almacenes/{almacen}', [AlmacenController::class, 'destroy'])->name('config.almacenes.destroy');
+
+    Route::get('/configuracion/impuestos/lista', [ImpuestoController::class, 'list'])->name('config.impuestos.list');
+    Route::post('/configuracion/impuestos', [ImpuestoController::class, 'store'])->name('config.impuestos.store');
+    Route::put('/configuracion/impuestos/{impuesto}', [ImpuestoController::class, 'update'])->name('config.impuestos.update');
+    Route::delete('/configuracion/impuestos/{impuesto}', [ImpuestoController::class, 'destroy'])->name('config.impuestos.destroy');
+
+    Route::get('/configuracion/igtf-reglas/lista', [IgtfReglaController::class, 'list'])->name('config.igtf.list');
+    Route::post('/configuracion/igtf-reglas', [IgtfReglaController::class, 'store'])->name('config.igtf.store');
+    Route::put('/configuracion/igtf-reglas/{igtfRegla}', [IgtfReglaController::class, 'update'])->name('config.igtf.update');
+    Route::delete('/configuracion/igtf-reglas/{igtfRegla}', [IgtfReglaController::class, 'destroy'])->name('config.igtf.destroy');
+
+    Route::get('/configuracion/series-correlativos/lista', [SerieCorrelativoController::class, 'list'])->name('config.series.list');
+    Route::get('/configuracion/series-correlativos/sucursales', [SerieCorrelativoController::class, 'branches'])->name('config.series.sucursales');
+    Route::post('/configuracion/series-correlativos', [SerieCorrelativoController::class, 'store'])->name('config.series.store');
+    Route::put('/configuracion/series-correlativos/{serieCorrelativo}', [SerieCorrelativoController::class, 'update'])->name('config.series.update');
+    Route::delete('/configuracion/series-correlativos/{serieCorrelativo}', [SerieCorrelativoController::class, 'destroy'])->name('config.series.destroy');
+
+    Route::get('/configuracion/tasas-cambio/lista', [TasaCambioController::class, 'list'])->name('config.tasas.list');
+    Route::post('/configuracion/tasas-cambio/auto', [TasaCambioController::class, 'autoRate'])->name('config.tasas.auto');
+    Route::post('/configuracion/tasas-cambio', [TasaCambioController::class, 'store'])->name('config.tasas.store');
+    Route::put('/configuracion/tasas-cambio/{tasaCambio}', [TasaCambioController::class, 'update'])->name('config.tasas.update');
+    Route::delete('/configuracion/tasas-cambio/{tasaCambio}', [TasaCambioController::class, 'destroy'])->name('config.tasas.destroy');
+
+    Route::get('/utilidades/tasas/quick', [TasaCambioController::class, 'quickSummary'])->name('util.tasas.quick');
+    Route::post('/utilidades/tasas/quick/auto', [TasaCambioController::class, 'quickAutoRefresh'])->name('util.tasas.quick.auto');
+    Route::post('/utilidades/tasas/quick/manual', [TasaCambioController::class, 'quickManualUpsert'])->name('util.tasas.quick.manual');
+
+    Route::get('/configuracion/metodos-pago/lista', [MetodoPagoController::class, 'list'])->name('config.metodos.list');
+    Route::post('/configuracion/metodos-pago', [MetodoPagoController::class, 'store'])->name('config.metodos.store');
+    Route::put('/configuracion/metodos-pago/{metodoPago}', [MetodoPagoController::class, 'update'])->name('config.metodos.update');
+    Route::delete('/configuracion/metodos-pago/{metodoPago}', [MetodoPagoController::class, 'destroy'])->name('config.metodos.destroy');
+
+    Route::get('/configuracion/pos-equipos-comercial/lista', [PosEquipoComercialController::class, 'list'])->name('config.pos-equipos.list');
+    Route::put('/configuracion/pos-equipos-comercial/{equipo}', [PosEquipoComercialController::class, 'update'])
+        ->whereNumber('equipo')
+        ->name('config.pos-equipos.update');
+
+    Route::get('/configuracion/biopago/lista', [BiopagoConfiguracionController::class, 'list'])->name('config.biopago.list');
+    Route::get('/configuracion/biopago/opciones', [BiopagoConfiguracionController::class, 'options'])->name('config.biopago.options');
+    Route::post('/configuracion/biopago', [BiopagoConfiguracionController::class, 'store'])->name('config.biopago.store');
+    Route::put('/configuracion/biopago/{biopagoConfiguracion}', [BiopagoConfiguracionController::class, 'update'])->name('config.biopago.update');
+    Route::delete('/configuracion/biopago/{biopagoConfiguracion}', [BiopagoConfiguracionController::class, 'destroy'])->name('config.biopago.destroy');
+
+    Route::get('/configuracion/categorias-producto/lista', [ProductoCategoriaController::class, 'list'])->name('config.categorias.list');
+    Route::post('/configuracion/categorias-producto', [ProductoCategoriaController::class, 'store'])->name('config.categorias.store');
+    Route::put('/configuracion/categorias-producto/{productoCategoria}', [ProductoCategoriaController::class, 'update'])->name('config.categorias.update');
+    Route::delete('/configuracion/categorias-producto/{productoCategoria}', [ProductoCategoriaController::class, 'destroy'])->name('config.categorias.destroy');
+
+    Route::get('/configuracion/listas-precios/lista', [ListaPrecioController::class, 'list'])->name('config.listas.list');
+    Route::post('/configuracion/listas-precios', [ListaPrecioController::class, 'store'])->name('config.listas.store');
+    Route::put('/configuracion/listas-precios/{listaPrecio}', [ListaPrecioController::class, 'update'])->name('config.listas.update');
+    Route::delete('/configuracion/listas-precios/{listaPrecio}', [ListaPrecioController::class, 'destroy'])->name('config.listas.destroy');
+
+    Route::get('/configuracion/tickets-termicos', [TicketTermicoController::class, 'index'])->name('config.tickets.index');
+    Route::post('/configuracion/tickets-termicos/empresa', [TicketTermicoController::class, 'saveCompany'])->name('config.tickets.company.save');
+    Route::put('/configuracion/tickets-termicos/plantillas/{codigo}', [TicketTermicoController::class, 'saveTemplate'])->name('config.tickets.template.save');
+    Route::post('/configuracion/tickets-termicos/plantillas/{codigo}/preview-raster', [TicketTermicoController::class, 'previewRaster'])->name('config.tickets.template.preview-raster');
+    Route::post('/configuracion/tickets-termicos/plantillas/{codigo}/preview-native', [TicketTermicoController::class, 'previewNative'])->name('config.tickets.template.preview-native');
+    Route::post('/configuracion/tickets-termicos/plantillas/{codigo}/test', [TicketTermicoController::class, 'testTemplate'])->name('config.tickets.template.test');
+    Route::get('/configuracion/tickets-termicos/plantillas/{codigo}/test/browser', [TicketTermicoController::class, 'testTemplateBrowser'])->name('config.tickets.template.test.browser');
+    Route::get('/configuracion/tickets-cierre-caja', [CashCloseTicketController::class, 'index'])->name('config.cash-close-tickets.index');
+    Route::put('/configuracion/tickets-cierre-caja/plantillas/{codigo}', [CashCloseTicketController::class, 'saveTemplate'])->name('config.cash-close-tickets.template.save');
+
+    Route::get('/configuracion/impresoras-pos', [ImpresoraPosController::class, 'index'])->name('config.printers.index');
+    Route::put('/configuracion/impresoras-pos/{equipo}', [ImpresoraPosController::class, 'update'])->name('config.printers.update');
+    Route::post('/configuracion/impresoras-pos/{equipo}/test', [ImpresoraPosController::class, 'test'])->name('config.printers.test');
+    Route::get('/configuracion/impresoras-pos/{equipo}/test/browser', [ImpresoraPosController::class, 'testBrowser'])->name('config.printers.test.browser');
+    Route::get('/tienda-online', [TiendaOnlineController::class, 'index'])->name('config.tienda-online.index');
+    Route::get('/tienda-online/configuracion', [TiendaOnlineController::class, 'config'])->name('config.tienda-online.config');
+    Route::put('/tienda-online/configuracion', [TiendaOnlineController::class, 'updateConfig'])->name('config.tienda-online.update');
+    Route::get('/tienda-online/plantilla-qr', [TiendaOnlineController::class, 'template'])->name('config.tienda-online.template');
+    Route::put('/tienda-online/plantilla-qr', [TiendaOnlineController::class, 'updateTemplate'])->name('config.tienda-online.template.update');
+    Route::get('/tienda-online/plantilla-qr/{sucursal}/pdf', [TiendaOnlineController::class, 'templatePosterPdf'])
+        ->whereNumber('sucursal')
+        ->name('config.tienda-online.template.pdf');
+
+    Route::get('/configuracion/maestras', [MasterCatalogController::class, 'index'])->name('config.maestras.index');
+    Route::get('/configuracion/maestras/data/{key}', [MasterCatalogController::class, 'data'])->name('config.maestras.data');
+    Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
+    });
+});

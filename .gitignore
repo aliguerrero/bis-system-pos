@@ -1,0 +1,31 @@
+# IDE / editor
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local diagnostics / temporary files
+*.log
+_server_*.txt
+_server_*.php
+_server_*.blade.php
+_server_laravel.log
+_ftp_cmd*.txt
+Nuevo Documento de texto.txt
+
+# Local runtime/uploads (do not version)
+uploads/
+tools/node/
+tools/composer.phar
+laravel_app/composer.phar
+
+# Safety for nested Laravel app
+laravel_app/.env
+laravel_app/node_modules/
+laravel_app/vendor/
+laravel_app/storage/logs/*.log
+laravel_app/storage/framework/cache/*
+laravel_app/storage/framework/sessions/*
+laravel_app/storage/framework/views/*

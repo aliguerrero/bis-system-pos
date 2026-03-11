@@ -1,0 +1,36 @@
+{
+  "_index-BrFFaJxY.js": {
+    "file": "assets/index-BrFFaJxY.js",
+    "name": "index"
+  },
+  "resources/css/app.css": {
+    "file": "assets/app-Cz64BWBo.css",
+    "src": "resources/css/app.css",
+    "isEntry": true,
+    "name": "app",
+    "names": [
+      "app.css"
+    ]
+  },
+  "resources/js/app.js": {
+    "file": "assets/app-CVjdKbuo.js",
+    "name": "app",
+    "src": "resources/js/app.js",
+    "isEntry": true,
+    "imports": [
+      "_index-BrFFaJxY.js"
+    ],
+    "css": [
+      "assets/app-Bvv07Q1F.css"
+    ]
+  },
+  "resources/js/ticket-print-browser.js": {
+    "file": "assets/ticket-print-browser-CHG_E_Jb.js",
+    "name": "ticket-print-browser",
+    "src": "resources/js/ticket-print-browser.js",
+    "isEntry": true,
+    "imports": [
+      "_index-BrFFaJxY.js"
+    ]
+  }
+}

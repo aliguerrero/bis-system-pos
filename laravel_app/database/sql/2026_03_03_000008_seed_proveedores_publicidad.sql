@@ -1,0 +1,37 @@
+INSERT INTO proveedores (
+    rif,
+    razon_social,
+    email,
+    telefono,
+    direccion,
+    categoria,
+    activo
+) VALUES
+    ('J-41024567-1', 'Viniles y Lonas Andinas, C.A.', 'ventas@vinilesandinas.com', '+58 212-555-0101', 'Zona Industrial La Yaguara, Caracas', 'Materiales impresos', 1),
+    ('J-41024568-9', 'Papeles Creativos de Venezuela, C.A.', 'pedidos@papelescreativos.com', '+58 212-555-0102', 'Av. Libertador, Caracas', 'Papeleria y sustratos', 1),
+    ('J-41024569-7', 'Tintas Graficas Premium, C.A.', 'soporte@tintaspremium.com', '+58 212-555-0103', 'Zona Industrial de Valencia, Carabobo', 'Tintas y consumibles', 1),
+    ('J-41024570-3', 'Acrilicos del Centro, C.A.', 'info@acrilicoscentro.com', '+58 241-555-0104', 'Naguanagua, Carabobo', 'Acrilico y plasticos', 1),
+    ('J-41024571-1', 'MDF y Melaminas Lara, C.A.', 'compras@mdflara.com', '+58 251-555-0105', 'Zona Industrial I, Barquisimeto', 'Madera y tableros', 1),
+    ('J-41024572-8', 'Aluminio Publicitario Oriente, C.A.', 'ventas@alupublicitario.com', '+58 281-555-0106', 'Av. Municipal, Barcelona', 'Perfiles y estructuras', 1),
+    ('J-41024573-6', 'Ferreteria Tecnica Visual, C.A.', 'pedidos@ferreteriatecnica.com', '+58 212-555-0107', 'Catia, Caracas', 'Herrajes y fijaciones', 1),
+    ('J-41024574-4', 'Led y Rotulacion Digital, C.A.', 'led@rotulaciondigital.com', '+58 212-555-0108', 'Boleita Norte, Caracas', 'Iluminacion LED', 1),
+    ('J-41024575-2', 'Sublimados y Textiles Plus, C.A.', 'atencion@sublimadosplus.com', '+58 261-555-0109', 'Maracaibo, Zulia', 'Textiles y sublimacion', 1),
+    ('J-41024576-0', 'Adhesivos Industriales Zulia, C.A.', 'ventas@adhesivoszulia.com', '+58 261-555-0110', 'Zona Industrial Sur, Maracaibo', 'Pegamentos y quimicos', 1),
+    ('J-41024577-9', 'Empaques y Displays Capital, C.A.', 'comercial@displayscapital.com', '+58 212-555-0111', 'La Urbina, Caracas', 'Displays y empaques', 1),
+    ('J-41024578-7', 'Plotter Service Venezuela, C.A.', 'servicio@plotterservice.com', '+58 212-555-0112', 'Los Ruices, Caracas', 'Repuestos y servicio tecnico', 1),
+    ('J-41024579-5', 'Corte Laser Metropolitano, C.A.', 'cotizaciones@cortelasermetro.com', '+58 212-555-0113', 'Chacao, Miranda', 'Corte y grabado laser', 1),
+    ('J-41024580-1', 'Impresion UV Integrada, C.A.', 'ventas@impresionuv.com', '+58 212-555-0114', 'Petare, Miranda', 'Impresion UV', 1),
+    ('J-41024581-8', 'Distribuidora de Foambord, C.A.', 'pedidos@foambordve.com', '+58 212-555-0115', 'San Martin, Caracas', 'Foambord y carton pluma', 1),
+    ('J-41024582-6', 'Senaletica y Seguridad Vial, C.A.', 'comercial@senaletica.com', '+58 212-555-0116', 'Los Teques, Miranda', 'Senaletica', 1),
+    ('J-41024583-4', 'Importadora de Lonas Premium, C.A.', 'importaciones@lonaspremium.com', '+58 212-555-0117', 'Puerto Cabello, Carabobo', 'Lonas y textiles', 1),
+    ('J-41024584-2', 'Bastidores y Marcos Express, C.A.', 'ventas@bastidoresexpress.com', '+58 212-555-0118', 'El Junquito, Distrito Capital', 'Bastidores y marcos', 1),
+    ('J-41024585-0', 'Merchandising Corporativo VE, C.A.', 'info@merchandisingve.com', '+58 212-555-0119', 'Altamira, Caracas', 'Promocionales', 1),
+    ('J-41024586-9', 'Logistica y Embalaje Publicitario, C.A.', 'operaciones@logembalaje.com', '+58 212-555-0120', 'Guarenas, Miranda', 'Logistica y embalaje', 1)
+ON DUPLICATE KEY UPDATE
+    razon_social = VALUES(razon_social),
+    email = VALUES(email),
+    telefono = VALUES(telefono),
+    direccion = VALUES(direccion),
+    categoria = VALUES(categoria),
+    activo = VALUES(activo),
+    updated_at = CURRENT_TIMESTAMP;
