@@ -258,4 +258,20 @@ class InventarioEtiquetasPreviewTest extends TestCase
         $this->assertGreaterThan($size[0], $size[1]);
         $this->assertSame('image/png', $size['mime']);
     }
+
+    public function test_windows_queue_runtime_issue_reports_incompatible_environment(): void
+    {
+        $controller = app(EtiquetaController::class);
+        $method = new ReflectionMethod($controller, 'resolveWindowsQueueRuntimeIssue');
+        $method->setAccessible(true);
+
+        $issue = $method->invoke($controller, 'Linux', false);
+        $this->assertIsString($issue);
+        $this->assertStringContainsString('Cola Windows RAW', $issue);
+        $this->assertStringContainsString('Linux', $issue);
+        $this->assertStringContainsString('exec()', $issue);
+
+        $ok = $method->invoke($controller, 'Windows', true);
+        $this->assertNull($ok);
+    }
 }

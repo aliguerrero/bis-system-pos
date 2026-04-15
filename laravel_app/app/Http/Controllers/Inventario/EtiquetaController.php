@@ -277,6 +277,18 @@ class EtiquetaController extends Controller
             ]);
         }
 
+        if ($driver === 'windows_queue') {
+            $runtimeIssue = $this->resolveWindowsQueueRuntimeIssue();
+            if ($runtimeIssue !== null) {
+                $status['message'] = $runtimeIssue;
+                return response()->json([
+                    'ok' => true,
+                    'message' => $status['message'],
+                    'data' => $status,
+                ]);
+            }
+        }
+
         $requiredWidth = $format === 'thermal_80' ? 80 : 58;
         $equipoWidth = ((int) ($equipo['impresora_ancho_mm'] ?? 58)) === 80 ? 80 : 58;
         if ($requiredWidth !== $equipoWidth) {
@@ -1138,6 +1150,15 @@ class EtiquetaController extends Controller
 
         try {
             if ($driver === 'windows_queue') {
+                $runtimeIssue = $this->resolveWindowsQueueRuntimeIssue();
+                if ($runtimeIssue !== null) {
+                    return [
+                        'ok' => false,
+                        'status' => 409,
+                        'message' => $runtimeIssue,
+                    ];
+                }
+
                 $queueName = trim((string) ($equipo['impresora_nombre'] ?? ''));
                 if ($queueName === '') {
                     return [
@@ -1275,6 +1296,11 @@ class EtiquetaController extends Controller
 
     private function sendImageToWindowsPrinter(string $pngPath, string $printerName, int $paperWidthMm): void
     {
+        $runtimeIssue = $this->resolveWindowsQueueRuntimeIssue();
+        if ($runtimeIssue !== null) {
+            throw new \RuntimeException($runtimeIssue);
+        }
+
         $scriptPath = base_path('scripts/print-thermal-image.ps1');
         if (!is_file($scriptPath)) {
             throw new \RuntimeException('No existe el script de impresion Windows requerido para esta cola.');
@@ -1298,6 +1324,29 @@ class EtiquetaController extends Controller
                 . trim($errorOutput)
             );
         }
+    }
+
+    private function resolveWindowsQueueRuntimeIssue(?string $osFamily = null, ?bool $execAvailable = null): ?string
+    {
+        $resolvedOsFamily = trim((string) ($osFamily ?? PHP_OS_FAMILY));
+        $resolvedOsFamily = $resolvedOsFamily !== '' ? $resolvedOsFamily : 'desconocido';
+        $hasExec = $execAvailable ?? function_exists('exec');
+        $issues = [];
+
+        if (strcasecmp($resolvedOsFamily, 'Windows') !== 0) {
+            $issues[] = 'el servidor actual usa ' . $resolvedOsFamily;
+        }
+        if (!$hasExec) {
+            $issues[] = 'PHP tiene la funcion exec() deshabilitada';
+        }
+
+        if ($issues === []) {
+            return null;
+        }
+
+        return 'La Cola Windows RAW no esta disponible en este entorno porque '
+            . implode(' y ', $issues)
+            . '. Usa ESC/POS por red o imprime desde un equipo Windows local con la cola compartida.';
     }
 
     private function normalizeConsoleText(string $text): string
