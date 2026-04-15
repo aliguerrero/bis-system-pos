@@ -1,6 +1,7 @@
-const sucursalRoot = document.getElementById('sucursales-crud');
+﻿const initConfiguracionSucursalesModule = (scope = document) => {
+    const sucursalRoot = scope.querySelector('#sucursales-crud');
 
-if (sucursalRoot) {
+    if (sucursalRoot) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const listUrl = sucursalRoot.dataset.listUrl || '';
     const storeUrl = sucursalRoot.dataset.storeUrl || '';
@@ -464,3 +465,12 @@ if (sucursalRoot) {
     initTooltips();
     loadRows(currentPage, currentSearch);
 }
+
+};
+
+initConfiguracionSucursalesModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initConfiguracionSucursalesModule(scope);
+});
+

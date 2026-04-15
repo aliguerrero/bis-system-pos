@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -13,7 +13,8 @@
 
 <section
     id="stock-app"
-    class="stock-layout"
+    class="products-layout stock-layout"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-list-url="{{ route('inventario.stock.list') }}"
     data-options-url="{{ route('inventario.stock.options') }}"
     data-store-url="{{ route('inventario.stock.store') }}"
@@ -22,31 +23,94 @@
 >
     <article class="products-card stock-card">
         <div class="products-toolbar">
-            <div class="products-toolbar-main">
-                <input
-                    type="search"
-                    class="form-control products-search js-stock-search"
-                    placeholder="Buscar por almacen, sucursal, SKU o producto..."
-                    maxlength="120"
-                >
-                <button
-                    type="button"
-                    class="btn products-refresh-btn js-stock-refresh"
-                    title="Actualizar stock"
-                    aria-label="Actualizar stock"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
-                <button
-                    type="button"
-                    class="btn page-btn-primary btn-icon-only js-stock-create"
-                    title="Nuevo stock"
-                    aria-label="Nuevo stock"
-                >
-                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
-                </button>
+            <div class="products-toolbar-main stock-toolbar-main">
+                <div class="stock-toolbar-copy">
+                    <span class="page-kicker mb-1">Inventario</span>
+                    <strong>Stock por almacen</strong>
+                </div>
+                <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de stock por almacen">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-stock-refresh"
+                        title="Actualizar stock"
+                        aria-label="Actualizar stock"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-stock-fullscreen"
+                        title="Pantalla completa"
+                        aria-label="Pantalla completa"
+                        aria-pressed="false"
+                    >
+                        <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-primary btn-icon-only js-stock-create"
+                        title="Nuevo stock"
+                        aria-label="Nuevo stock"
+                    >
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
         </div>
+
+        <details class="ventas-control-disclosure stock-control-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-search-shell">
+                    <input
+                        type="search"
+                        class="form-control products-search js-stock-search"
+                        placeholder="Buscar por almacen, sucursal, SKU o producto..."
+                        maxlength="120"
+                    >
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-stock-search-scanner"
+                        title="Escanear para buscar stock"
+                        aria-label="Escanear para buscar stock"
+                        aria-hidden="true"
+                        disabled
+                    >
+                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </details>
+
+        <details class="ventas-control-disclosure stock-control-disclosure stock-summary-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-inline-kpis stock-summary" aria-label="Resumen de stock por almacen">
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Registros</span>
+                        <strong class="products-inline-kpi-value js-stock-kpi-total-registros">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Cantidad total</span>
+                        <strong class="products-inline-kpi-value js-stock-kpi-total-cantidad">0,0000</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Valor total Bs</span>
+                        <strong class="products-inline-kpi-value js-stock-kpi-total-valor">VES 0,00</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Bajo minimo</span>
+                        <strong class="products-inline-kpi-value js-stock-kpi-bajo-minimo">0</strong>
+                    </article>
+                </div>
+            </div>
+        </details>
 
         <div class="products-mobile-cards js-stock-mobile-cards"></div>
 
@@ -73,12 +137,12 @@
             </div>
         </div>
 
-        <div class="products-pagination js-stock-pagination mt-3"></div>
+        <div class="products-pagination master-pagination js-stock-pagination mt-3"></div>
     </article>
 </section>
 
 <div class="modal fade" id="stockModal" tabindex="-1" aria-labelledby="stockModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-stock-modal-title" id="stockModalLabel">Nuevo stock</h2>

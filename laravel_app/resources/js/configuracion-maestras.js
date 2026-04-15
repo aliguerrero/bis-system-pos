@@ -1,6 +1,12 @@
-﻿const root = document.getElementById('master-config-app');
+﻿const initConfiguracionMaestrasModule = (scope = document) => {
+    const root = scope instanceof HTMLElement && scope.id === 'master-config-app'
+        ? scope
+        : scope.querySelector('#master-config-app');
 
 if (root) {
+    if (root.dataset.masterConfigReady === '1') return;
+    root.dataset.masterConfigReady = '1';
+
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
     const urls = {
@@ -46,9 +52,17 @@ if (root) {
         },
         metodos: {
             list: root.dataset.metodoListUrl || '',
+            options: root.dataset.metodoOptionsUrl || '',
             store: root.dataset.metodoStoreUrl || '',
             update: root.dataset.metodoUpdateUrlTemplate || '',
             destroy: root.dataset.metodoDeleteUrlTemplate || '',
+        },
+        cuentasFinancieras: {
+            list: root.dataset.cuentaFinancieraListUrl || '',
+            options: root.dataset.cuentaFinancieraOptionsUrl || '',
+            store: root.dataset.cuentaFinancieraStoreUrl || '',
+            update: root.dataset.cuentaFinancieraUpdateUrlTemplate || '',
+            destroy: root.dataset.cuentaFinancieraDeleteUrlTemplate || '',
         },
         posEquipos: {
             list: root.dataset.posEquipoListUrl || '',
@@ -77,6 +91,7 @@ if (root) {
 
     const ui = {
         tableButtons: Array.from(root.querySelectorAll('.js-master-table-btn')),
+        tabsTrack: root.querySelector('.js-master-tabs-track'),
         tableSelect: root.querySelector('.js-master-table-select'),
         title: root.querySelector('.js-master-title'),
         description: root.querySelector('.js-master-description'),
@@ -239,6 +254,43 @@ if (root) {
         errMoneda: listaModalEl?.querySelector('.js-master-lista-error-moneda'),
         errDescripcion: listaModalEl?.querySelector('.js-master-lista-error-descripcion'),
     };
+    const cuentaModalEl = document.getElementById('masterCuentaFinancieraModal');
+    const cuentaModal = cuentaModalEl ? new bootstrap.Modal(cuentaModalEl) : null;
+    const cuenta = {
+        form: cuentaModalEl?.querySelector('.js-master-cuenta-form'),
+        title: cuentaModalEl?.querySelector('.js-master-cuenta-modal-title'),
+        submit: cuentaModalEl?.querySelector('.js-master-cuenta-submit'),
+        id: cuentaModalEl?.querySelector('.js-master-cuenta-id'),
+        nombre: cuentaModalEl?.querySelector('.js-master-cuenta-nombre'),
+        institucion: cuentaModalEl?.querySelector('.js-master-cuenta-institucion'),
+        tipo: cuentaModalEl?.querySelector('.js-master-cuenta-tipo'),
+        moneda: cuentaModalEl?.querySelector('.js-master-cuenta-moneda'),
+        currencyNote: cuentaModalEl?.querySelector('.js-master-cuenta-currency-note'),
+        titular: cuentaModalEl?.querySelector('.js-master-cuenta-titular'),
+        documento: cuentaModalEl?.querySelector('.js-master-cuenta-documento'),
+        numero: cuentaModalEl?.querySelector('.js-master-cuenta-numero'),
+        telefono: cuentaModalEl?.querySelector('.js-master-cuenta-telefono'),
+        email: cuentaModalEl?.querySelector('.js-master-cuenta-email'),
+        descripcion: cuentaModalEl?.querySelector('.js-master-cuenta-descripcion'),
+        saldoInicial: cuentaModalEl?.querySelector('.js-master-cuenta-saldo-inicial'),
+        saldoActualPreview: cuentaModalEl?.querySelector('.js-master-cuenta-saldo-actual-preview'),
+        saldoActualNote: cuentaModalEl?.querySelector('.js-master-cuenta-saldo-actual-note'),
+        permiteNegativo: cuentaModalEl?.querySelector('.js-master-cuenta-permite-negativo'),
+        activo: cuentaModalEl?.querySelector('.js-master-cuenta-activo'),
+        metodosList: cuentaModalEl?.querySelector('.js-master-cuenta-metodos-list'),
+        errNombre: cuentaModalEl?.querySelector('.js-master-cuenta-error-nombre'),
+        errInstitucion: cuentaModalEl?.querySelector('.js-master-cuenta-error-institucion'),
+        errTipo: cuentaModalEl?.querySelector('.js-master-cuenta-error-tipo_cuenta'),
+        errMoneda: cuentaModalEl?.querySelector('.js-master-cuenta-error-moneda'),
+        errTitular: cuentaModalEl?.querySelector('.js-master-cuenta-error-titular'),
+        errDocumento: cuentaModalEl?.querySelector('.js-master-cuenta-error-documento_titular'),
+        errNumero: cuentaModalEl?.querySelector('.js-master-cuenta-error-numero_cuenta'),
+        errTelefono: cuentaModalEl?.querySelector('.js-master-cuenta-error-telefono'),
+        errEmail: cuentaModalEl?.querySelector('.js-master-cuenta-error-email'),
+        errDescripcion: cuentaModalEl?.querySelector('.js-master-cuenta-error-descripcion'),
+        errSaldoInicial: cuentaModalEl?.querySelector('.js-master-cuenta-error-saldo_inicial'),
+        errMetodosPago: cuentaModalEl?.querySelector('.js-master-cuenta-error-metodos_pago'),
+    };
     const metodoModalEl = document.getElementById('masterMetodoPagoModal');
     const metodoModal = metodoModalEl ? new bootstrap.Modal(metodoModalEl) : null;
     const metodo = {
@@ -249,6 +301,7 @@ if (root) {
         nombre: metodoModalEl?.querySelector('.js-master-metodo-nombre'),
         tipo: metodoModalEl?.querySelector('.js-master-metodo-tipo'),
         moneda: metodoModalEl?.querySelector('.js-master-metodo-moneda'),
+        currencyNote: metodoModalEl?.querySelector('.js-master-metodo-currency-note'),
         icono: metodoModalEl?.querySelector('.js-master-metodo-icono'),
         usarIconoDefault: metodoModalEl?.querySelector('.js-master-metodo-icono-default'),
         activo: metodoModalEl?.querySelector('.js-master-metodo-activo'),
@@ -259,12 +312,14 @@ if (root) {
         participaArqueoCaja: metodoModalEl?.querySelector('.js-master-metodo-arqueo-caja'),
         abreGaveta: metodoModalEl?.querySelector('.js-master-metodo-abre-gaveta'),
         ordenCaja: metodoModalEl?.querySelector('.js-master-metodo-orden-caja'),
+        cuentasList: metodoModalEl?.querySelector('.js-master-metodo-cuentas-list'),
         preview: metodoModalEl?.querySelector('.js-master-metodo-icono-preview'),
         previewText: metodoModalEl?.querySelector('.js-master-metodo-icono-preview-text'),
         errNombre: metodoModalEl?.querySelector('.js-master-metodo-error-nombre'),
         errTipo: metodoModalEl?.querySelector('.js-master-metodo-error-tipo'),
         errMoneda: metodoModalEl?.querySelector('.js-master-metodo-error-moneda'),
         errIcono: metodoModalEl?.querySelector('.js-master-metodo-error-icono'),
+        errCuentasFinancieras: metodoModalEl?.querySelector('.js-master-metodo-error-cuentas_financieras'),
     };
     const posEquipoModalEl = document.getElementById('masterPosEquipoModal');
     const posEquipoModal = posEquipoModalEl ? new bootstrap.Modal(posEquipoModalEl) : null;
@@ -337,6 +392,7 @@ if (root) {
     let tasaRows = new Map();
     let catRows = new Map();
     let listaRows = new Map();
+    let cuentaRows = new Map();
     let metodoRows = new Map();
     let posEquipoRows = new Map();
     let biopagoRows = new Map();
@@ -344,6 +400,11 @@ if (root) {
     let serieBranches = [];
     let tasaCurrencies = [];
     let tasaProviders = [];
+    let financialCurrencyOptions = [];
+    let metodoOptions = [];
+    let cuentaOptions = [];
+    let cuentasFinancierasReady = true;
+    let cuentasFinancierasUnavailableMessage = '';
     let biopagoOptions = { loaded: false, sucursales: [], equipos: [], defaults: { timeout_segundos: 30, cierre_operativo_hora: '23:00', proveedor: 'BDV' } };
     let metodoPreviewObjectUrl = null;
     const defaultMetodoIconPath = 'assets/images/payment-methods/default.svg';
@@ -386,6 +447,7 @@ if (root) {
             tasas_cambio: { icon: 'bi-currency-exchange', title: 'Nueva tasa' },
             producto_categorias: { icon: 'bi-tags', title: 'Nueva categoria' },
             listas_precios: { icon: 'bi-cash-stack', title: 'Nueva lista de precios' },
+            cuentas_financieras: { icon: 'bi-bank', title: 'Nueva cuenta financiera' },
             metodos_pago: { icon: 'bi-credit-card-2-front', title: 'Nuevo metodo de pago' },
             biopago_configuraciones: { icon: 'bi-fingerprint', title: 'Nueva configuracion BioPago' },
         }[key];
@@ -394,16 +456,30 @@ if (root) {
             ui.create.innerHTML = '';
             ui.create.removeAttribute('title');
             ui.create.removeAttribute('aria-label');
+            ui.create.disabled = false;
             return;
         }
         ui.create.classList.remove('d-none');
+        ui.create.disabled = false;
         ui.create.title = cfg.title;
         ui.create.setAttribute('aria-label', cfg.title);
         ui.create.innerHTML = `<i class="bi ${cfg.icon}" aria-hidden="true"></i>`;
     };
     const activateButton = (key) => {
         ui.tableButtons.forEach((button) => {
-            button.classList.toggle('is-active', button.dataset.key === key);
+            const isActive = button.dataset.key === key;
+            button.classList.toggle('is-active', isActive);
+            button.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+    };
+    const scrollActiveTableIntoView = (key) => {
+        if (!(ui.tabsTrack instanceof HTMLElement) || !key) return;
+        const activeButton = ui.tableButtons.find((button) => button.dataset.key === key);
+        if (!(activeButton instanceof HTMLElement)) return;
+        activeButton.scrollIntoView({
+            behavior: 'smooth',
+            block: 'nearest',
+            inline: 'center',
         });
     };
     const syncTableSelect = (key) => {
@@ -474,6 +550,7 @@ if (root) {
         tasaRows = new Map();
         catRows = new Map();
         listaRows = new Map();
+        cuentaRows = new Map();
         metodoRows = new Map();
         biopagoRows = new Map();
         const cols = Array.isArray(payload.columns) ? payload.columns : [];
@@ -700,6 +777,34 @@ if (root) {
             </article>
         `).join('');
     };
+    const renderCuentaCards = (rows) => {
+        if (!ui.mobileCards) return;
+        if (!rows.length) {
+            ui.mobileCards.innerHTML = '<div class="master-mobile-empty">No hay cuentas financieras registradas.</div>';
+            return;
+        }
+        ui.mobileCards.innerHTML = rows.map((r) => `
+            <article class="master-mobile-card">
+                <div class="master-mobile-card-head">
+                    <span class="master-code-chip"><i class="bi bi-bank" aria-hidden="true"></i>${e(r.moneda ?? '-')}</span>
+                    <span class="table-status ${r.activo ? 'is-success' : 'is-neutral'}">${e(r.estado ?? 'N/A')}</span>
+                </div>
+                <p class="master-mobile-card-title mb-1"><i class="bi bi-bank2" aria-hidden="true"></i>${e(r.nombre ?? '-')}</p>
+                <p class="master-mobile-card-meta mb-1"><i class="bi bi-buildings" aria-hidden="true"></i>${e(r.institucion || 'Sin institucion')}</p>
+                <p class="master-mobile-card-meta mb-1"><i class="bi bi-wallet2" aria-hidden="true"></i>Saldo: ${e(r.moneda ?? '')} ${e(r.saldo_actual_label ?? '0,00')}</p>
+                <p class="master-mobile-card-meta mb-1"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i>${e(r.metodos_pago_label ?? 'Sin metodos')}</p>
+                <p class="master-mobile-card-meta mb-0"><i class="bi bi-calendar3" aria-hidden="true"></i>${e(r.creado_el ?? '-')}</p>
+                <div class="master-mobile-card-actions">
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-master-cuenta-edit" data-id="${r.id}" title="Editar cuenta financiera" aria-label="Editar cuenta financiera">
+                        <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-master-cuenta-delete" data-id="${r.id}" title="Eliminar cuenta financiera" aria-label="Eliminar cuenta financiera">
+                        <i class="bi bi-trash3" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </article>
+        `).join('');
+    };
     const renderMetodoCards = (rows) => {
         if (!ui.mobileCards) return;
         if (!rows.length) {
@@ -721,6 +826,7 @@ if (root) {
                 <p class="master-mobile-card-meta mb-1"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>Apertura: ${e(r.usa_en_apertura_caja_label ?? '-')}</p>
                 <p class="master-mobile-card-meta mb-1"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>Cierre: ${e(r.requiere_declaracion_cierre_label ?? '-')}</p>
                 <p class="master-mobile-card-meta mb-1"><i class="bi bi-clipboard2-check" aria-hidden="true"></i>Arqueo: ${e(r.participa_arqueo_caja_label ?? '-')}</p>
+                <p class="master-mobile-card-meta mb-1"><i class="bi bi-bank" aria-hidden="true"></i>${e(r.cuentas_financieras_label ?? 'Sin cuentas')}</p>
                 <p class="master-mobile-card-meta mb-0"><i class="bi bi-calendar3" aria-hidden="true"></i>${e(r.creado_el ?? '-')}</p>
                 <div class="master-mobile-card-actions">
                     <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-master-metodo-edit" data-id="${r.id}" title="Editar metodo de pago" aria-label="Editar metodo de pago">
@@ -1104,6 +1210,72 @@ if (root) {
             </tr>
         `).join('');
     };
+    const renderCuenta = (payload) => {
+        if (!ui.thead || !ui.tbody) return;
+        setStatsVisible(false);
+        setMobileCardsMode(true);
+        sucRows = new Map();
+        almRows = new Map();
+        impRows = new Map();
+        igtfRows = new Map();
+        serieRows = new Map();
+        tasaRows = new Map();
+        catRows = new Map();
+        listaRows = new Map();
+        metodoRows = new Map();
+        biopagoRows = new Map();
+        if (ui.title) ui.title.textContent = 'Cuentas financieras';
+        cuentasFinancierasReady = payload?.meta?.available !== false;
+        cuentasFinancierasUnavailableMessage = String(payload?.meta?.message || '').trim();
+        if (ui.description) {
+            ui.description.textContent = cuentasFinancierasReady
+                ? 'Administra bancos, cajas, billeteras y otras cuentas operativas con saldo inicial, saldo actual y metodos asociados.'
+                : (cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.');
+        }
+        if (ui.create instanceof HTMLButtonElement && currentKey === 'cuentas_financieras') {
+            ui.create.disabled = !cuentasFinancierasReady;
+        }
+        ui.thead.innerHTML = '<tr><th>Cuenta</th><th>Institucion</th><th>Tipo</th><th>Moneda</th><th>Saldo actual</th><th>Metodos</th><th>Estado</th><th class="text-end">Acciones</th></tr>';
+        const rows = Array.isArray(payload.rows) ? payload.rows : [];
+        cuentaRows = new Map(rows.map((r) => [Number(r.id), r]));
+        if (!cuentasFinancierasReady) {
+            renderCuentaCards([]);
+            if (ui.mobileCards) {
+                ui.mobileCards.innerHTML = `<div class="master-mobile-empty">${e(cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.')}</div>`;
+            }
+            ui.tbody.innerHTML = `<tr><td colspan="8" class="py-4 text-muted">${e(cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.')}</td></tr>`;
+            return;
+        }
+        renderCuentaCards(rows);
+        if (!rows.length) {
+            ui.tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">No hay cuentas financieras registradas.</td></tr>';
+            return;
+        }
+        ui.tbody.innerHTML = rows.map((r) => `
+            <tr>
+                <td>
+                    <div class="master-branch-name"><i class="bi bi-bank2" aria-hidden="true"></i><span>${e(r.nombre ?? '-')}</span></div>
+                    <small class="text-muted d-block mt-1">${e(r.titular || r.numero_cuenta || 'Sin titular')}</small>
+                </td>
+                <td>
+                    <div class="master-branch-name"><i class="bi bi-buildings" aria-hidden="true"></i><span>${e(r.institucion || 'Sin institucion')}</span></div>
+                    <small class="text-muted d-block mt-1">${e(r.numero_cuenta || 'Sin identificador')}</small>
+                </td>
+                <td><span class="master-code-chip"><i class="bi bi-diagram-2" aria-hidden="true"></i>${e(r.tipo_cuenta_label ?? '-')}</span></td>
+                <td><span class="master-code-chip"><i class="bi bi-currency-dollar" aria-hidden="true"></i>${e(r.moneda ?? '-')}</span></td>
+                <td>
+                    <span class="master-code-chip"><i class="bi bi-wallet2" aria-hidden="true"></i>${e(r.saldo_actual_label ?? '0,00')}</span>
+                    <small class="text-muted d-block mt-1">USD ${e(r.saldo_actual_usd_label ?? 'N/D')} | VES ${e(r.saldo_actual_ves_label ?? 'N/D')}</small>
+                </td>
+                <td><div class="master-branch-address"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i><span>${e(r.metodos_pago_label ?? 'Sin metodos')}</span></div></td>
+                <td><span class="table-status ${r.activo ? 'is-success' : 'is-neutral'}"><i class="bi ${r.activo ? 'bi-check-circle-fill' : 'bi-slash-circle'} me-1" aria-hidden="true"></i>${e(r.estado ?? 'N/A')}</span></td>
+                <td class="text-end master-actions-col">
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-master-cuenta-edit" data-id="${r.id}" title="Editar cuenta financiera"><i class="bi bi-pencil-square" aria-hidden="true"></i></button>
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-master-cuenta-delete" data-id="${r.id}" title="Eliminar cuenta financiera"><i class="bi bi-trash3" aria-hidden="true"></i></button>
+                </td>
+            </tr>
+        `).join('');
+    };
     const renderMetodo = (payload) => {
         if (!ui.thead || !ui.tbody) return;
         setStatsVisible(false);
@@ -1116,23 +1288,25 @@ if (root) {
         tasaRows = new Map();
         catRows = new Map();
         listaRows = new Map();
+        cuentaRows = new Map();
         biopagoRows = new Map();
         if (ui.title) ui.title.textContent = 'Metodos de pago';
         const rows = Array.isArray(payload.rows) ? payload.rows : [];
         metodoRows = new Map(rows.map((r) => [Number(r.id), r]));
         renderMetodoCards(rows);
         if (!rows.length) {
-            ui.tbody.innerHTML = '<tr><td colspan="10" class="py-4 text-muted">No hay metodos de pago registrados.</td></tr>';
+            ui.tbody.innerHTML = '<tr><td colspan="11" class="py-4 text-muted">No hay metodos de pago registrados.</td></tr>';
             return;
         }
         if (ui.description) ui.description.textContent = 'Configura canales de cobro y define por datos si participan en apertura, cierre y arqueo de caja.';
-        ui.thead.innerHTML = '<tr><th>Icono</th><th>Metodo</th><th>Tipo</th><th>Moneda</th><th>Cambio</th><th>Apertura</th><th>Cierre</th><th>Arqueo</th><th>Estado</th><th class="text-end">Acciones</th></tr>';
+        ui.thead.innerHTML = '<tr><th>Icono</th><th>Metodo</th><th>Tipo</th><th>Moneda</th><th>Cuentas</th><th>Cambio</th><th>Apertura</th><th>Cierre</th><th>Arqueo</th><th>Estado</th><th class="text-end">Acciones</th></tr>';
         ui.tbody.innerHTML = rows.map((r) => `
             <tr>
                 <td><img src="${e(r.icono_url || '')}" class="master-payment-icon" alt="Icono ${e(r.nombre ?? 'metodo')}"></td>
                 <td><div class="master-branch-name"><i class="bi bi-credit-card-2-front" aria-hidden="true"></i><span>${e(r.nombre ?? '-')}</span></div></td>
                 <td><span class="master-code-chip"><i class="bi bi-layers" aria-hidden="true"></i>${e(r.tipo_label ?? '-')}</span></td>
                 <td><span class="master-code-chip"><i class="bi bi-currency-dollar" aria-hidden="true"></i>${e(r.moneda ?? '-')}</span></td>
+                <td><div class="master-branch-address"><i class="bi bi-bank" aria-hidden="true"></i><span>${e(r.cuentas_financieras_label ?? 'Sin cuentas')}</span></div></td>
                 <td><span class="master-code-chip"><i class="bi bi-arrow-left-right" aria-hidden="true"></i>${e(r.permite_cambio_label ?? '-')}</span></td>
                 <td><span class="master-code-chip"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>${e(r.usa_en_apertura_caja_label ?? '-')}</span></td>
                 <td><span class="master-code-chip"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>${e(r.requiere_declaracion_cierre_label ?? '-')}</span></td>
@@ -1400,6 +1574,24 @@ if (root) {
             if (ui.pagination) ui.pagination.innerHTML = '';
         }
     };
+    const loadCuentasFinancieras = async () => {
+        requestToken += 1;
+        const token = requestToken;
+        setLoading(8);
+        try {
+            const response = await fetch(urlWithParams(urls.cuentasFinancieras.list, currentPage, currentSearch), {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!response.ok) throw new Error();
+            const payload = await response.json();
+            if (token !== requestToken) return;
+            renderCuenta(payload);
+            renderPagination(payload.pagination);
+        } catch {
+            if (ui.tbody) ui.tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-danger">Error cargando cuentas financieras.</td></tr>';
+            if (ui.pagination) ui.pagination.innerHTML = '';
+        }
+    };
     const loadPosEquipos = async () => {
         requestToken += 1;
         const token = requestToken;
@@ -1483,6 +1675,7 @@ if (root) {
         if (currentKey === 'tasas_cambio') return loadTasasCambio();
         if (currentKey === 'producto_categorias') return loadCategoriasProducto();
         if (currentKey === 'listas_precios') return loadListasPrecios();
+        if (currentKey === 'cuentas_financieras') return loadCuentasFinancieras();
         if (currentKey === 'metodos_pago') return loadMetodosPago();
         if (currentKey === 'pos_equipos_comercial') return loadPosEquipos();
         if (currentKey === 'biopago_configuraciones') return loadBiopago();
@@ -1490,7 +1683,7 @@ if (root) {
     };
 
     const initTooltips = () => {
-        document.querySelectorAll('#master-config-app [data-bs-toggle="tooltip"], #masterSucursalModal [data-bs-toggle="tooltip"], #masterAlmacenModal [data-bs-toggle="tooltip"], #masterImpuestoModal [data-bs-toggle="tooltip"], #masterIgtfModal [data-bs-toggle="tooltip"], #masterSerieModal [data-bs-toggle="tooltip"], #masterTasaModal [data-bs-toggle="tooltip"], #masterCategoriaModal [data-bs-toggle="tooltip"], #masterListaPrecioModal [data-bs-toggle="tooltip"], #masterMetodoPagoModal [data-bs-toggle="tooltip"], #masterPosEquipoModal [data-bs-toggle="tooltip"], #masterBiopagoModal [data-bs-toggle="tooltip"]').forEach((el) => {
+        document.querySelectorAll('#master-config-app [data-bs-toggle="tooltip"], #masterSucursalModal [data-bs-toggle="tooltip"], #masterAlmacenModal [data-bs-toggle="tooltip"], #masterImpuestoModal [data-bs-toggle="tooltip"], #masterIgtfModal [data-bs-toggle="tooltip"], #masterSerieModal [data-bs-toggle="tooltip"], #masterTasaModal [data-bs-toggle="tooltip"], #masterCategoriaModal [data-bs-toggle="tooltip"], #masterListaPrecioModal [data-bs-toggle="tooltip"], #masterCuentaFinancieraModal [data-bs-toggle="tooltip"], #masterMetodoPagoModal [data-bs-toggle="tooltip"], #masterPosEquipoModal [data-bs-toggle="tooltip"], #masterBiopagoModal [data-bs-toggle="tooltip"]').forEach((el) => {
             bootstrap.Tooltip.getOrCreateInstance(el);
         });
     };
@@ -1861,9 +2054,506 @@ if (root) {
         if (lista.title) lista.title.textContent = 'Nueva lista de precios';
         clearListaErrors();
     };
+    const clearCuentaErrors = () => {
+        [
+            cuenta.nombre,
+            cuenta.institucion,
+            cuenta.tipo,
+            cuenta.moneda,
+            cuenta.titular,
+            cuenta.documento,
+            cuenta.numero,
+            cuenta.telefono,
+            cuenta.email,
+            cuenta.descripcion,
+            cuenta.saldoInicial,
+        ].forEach((n) => n?.classList.remove('is-invalid'));
+        [
+            cuenta.errNombre,
+            cuenta.errInstitucion,
+            cuenta.errTipo,
+            cuenta.errMoneda,
+            cuenta.errTitular,
+            cuenta.errDocumento,
+            cuenta.errNumero,
+            cuenta.errTelefono,
+            cuenta.errEmail,
+            cuenta.errDescripcion,
+            cuenta.errSaldoInicial,
+            cuenta.errMetodosPago,
+        ].forEach((n) => { if (n) n.textContent = ''; });
+        setFormErrorSummary(cuenta.form, '');
+    };
+    const setCuentaError = (field, msg) => {
+        const map = {
+            nombre: [cuenta.nombre, cuenta.errNombre],
+            institucion: [cuenta.institucion, cuenta.errInstitucion],
+            tipo_cuenta: [cuenta.tipo, cuenta.errTipo],
+            moneda: [cuenta.moneda, cuenta.errMoneda],
+            titular: [cuenta.titular, cuenta.errTitular],
+            documento_titular: [cuenta.documento, cuenta.errDocumento],
+            numero_cuenta: [cuenta.numero, cuenta.errNumero],
+            telefono: [cuenta.telefono, cuenta.errTelefono],
+            email: [cuenta.email, cuenta.errEmail],
+            descripcion: [cuenta.descripcion, cuenta.errDescripcion],
+            saldo_inicial: [cuenta.saldoInicial, cuenta.errSaldoInicial],
+            metodos_pago: [null, cuenta.errMetodosPago],
+        };
+        const target = map[field];
+        if (!target) return;
+        target[0]?.classList.add('is-invalid');
+        if (target[1]) target[1].textContent = msg;
+    };
+    const normalizeCurrencyCode = (value, fallback = 'VES') => {
+        const normalized = String(value ?? '')
+            .toUpperCase()
+            .replace(/\s+/g, '')
+            .slice(0, 10);
+
+        return normalized || fallback;
+    };
+    const readCurrencyControlValue = (control, fallback = 'VES') => {
+        if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement)) {
+            return fallback;
+        }
+
+        return normalizeCurrencyCode(control.value, fallback);
+    };
+    const writeCurrencyControlValue = (control, value = 'VES') => {
+        const normalized = normalizeCurrencyCode(value, 'VES');
+        if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+            control.value = normalized;
+            control.dataset.selectedCurrency = normalized;
+        }
+
+        return normalized;
+    };
+    const normalizeLocaleDecimalString = (value) => {
+        const raw = String(value ?? '').trim();
+        if (raw === '') return raw;
+        if (!/^[+-]?[0-9.,\s]+$/.test(raw)) return raw;
+
+        const compact = raw.replace(/\s+/g, '');
+        const hasComma = compact.includes(',');
+        const hasDot = compact.includes('.');
+
+        if (hasComma && hasDot) {
+            const lastComma = compact.lastIndexOf(',');
+            const lastDot = compact.lastIndexOf('.');
+            if (lastComma > lastDot) {
+                return compact.replaceAll('.', '').replace(',', '.');
+            }
+            return compact.replaceAll(',', '');
+        }
+
+        if (hasComma) {
+            return compact.replaceAll(',', '.');
+        }
+
+        if (hasDot && compact.indexOf('.') !== compact.lastIndexOf('.')) {
+            const lastDot = compact.lastIndexOf('.');
+            return `${compact.slice(0, lastDot).replaceAll('.', '')}.${compact.slice(lastDot + 1)}`;
+        }
+
+        return compact;
+    };
+    const isNumericFormControl = (control) => {
+        if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)) return false;
+
+        const currentType = control instanceof HTMLInputElement
+            ? String(control.type || '').trim().toLowerCase()
+            : '';
+        const originalType = String(control.dataset.appVkTypeOriginal || control.dataset.posVkTypeOriginal || '').trim().toLowerCase();
+        const inputMode = String(control.getAttribute('inputmode') || '').trim().toLowerCase();
+
+        return currentType === 'number'
+            || originalType === 'number'
+            || inputMode === 'decimal';
+    };
+    const normalizeFormNumericControls = (form, formData) => {
+        if (!(form instanceof HTMLFormElement) || !(formData instanceof FormData)) return;
+
+        const normalizedNames = new Set();
+        form.querySelectorAll('input[name], textarea[name]').forEach((control) => {
+            if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)) return;
+            if (!isNumericFormControl(control)) return;
+
+            const fieldName = String(control.name || '').trim();
+            if (fieldName === '' || normalizedNames.has(fieldName) || !formData.has(fieldName)) return;
+
+            const rawValue = formData.get(fieldName);
+            if (typeof rawValue !== 'string') return;
+
+            const normalizedValue = normalizeLocaleDecimalString(rawValue);
+            if (normalizedValue !== rawValue) {
+                formData.set(fieldName, normalizedValue);
+                control.value = normalizedValue;
+            }
+            normalizedNames.add(fieldName);
+        });
+    };
+    const normalizeFormBooleanControls = (form, formData) => {
+        if (!(form instanceof HTMLFormElement) || !(formData instanceof FormData)) return;
+
+        form.querySelectorAll('input[type="checkbox"][name]').forEach((control) => {
+            if (!(control instanceof HTMLInputElement)) return;
+
+            const fieldName = String(control.name || '').trim();
+            if (fieldName === '' || fieldName.endsWith('[]')) return;
+
+            formData.delete(fieldName);
+            formData.append(fieldName, control.checked ? '1' : '0');
+        });
+    };
+    const syncMasterCurrencyFieldForSubmit = (form, formData) => {
+        if (!(form instanceof HTMLFormElement) || !(formData instanceof FormData)) return '';
+
+        let control = null;
+        if (form === cuenta.form) control = cuenta.moneda;
+        if (form === metodo.form) control = metodo.moneda;
+        if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement)) return '';
+
+        const fallback = String(formData.get('moneda') || control.dataset.selectedCurrency || control.value || 'VES');
+        const preferredValue = control instanceof HTMLSelectElement && control.disabled
+            ? (control.dataset.lockedValue || control.dataset.selectedCurrency || control.value || fallback)
+            : (control.dataset.selectedCurrency || control.value || fallback);
+        const currency = normalizeCurrencyCode(preferredValue, 'VES');
+
+        formData.delete('moneda');
+        formData.append('moneda', currency);
+        control.dataset.selectedCurrency = currency;
+
+        return currency;
+    };
+    const setFormErrorSummary = (form, message = '') => {
+        if (!(form instanceof HTMLFormElement)) return;
+
+        const summary = form.querySelector('[data-form-error-summary]');
+        if (!(summary instanceof HTMLElement)) return;
+
+        const text = String(message || '').trim();
+        summary.textContent = text;
+        summary.classList.toggle('d-none', text === '');
+    };
+    const sortCurrencyOptionRows = (rows) => rows.sort((left, right) => {
+        const leftRank = left.value === 'VES' ? 0 : 1;
+        const rightRank = right.value === 'VES' ? 0 : 1;
+        if (leftRank !== rightRank) return leftRank - rightRank;
+        return String(left.value || '').localeCompare(String(right.value || ''));
+    });
+    const syncFinancialCurrencyOptions = (payload) => {
+        const rows = Array.isArray(payload?.meta?.currencies) ? payload.meta.currencies : [];
+        if (!rows.length) return;
+
+        const merged = new Map(financialCurrencyOptions.map((row) => [String(row.value || '').toUpperCase(), row]));
+        rows.forEach((row) => {
+            const value = normalizeCurrencyCode(row?.value || row?.label || '', '');
+            if (value === '') return;
+            merged.set(value, {
+                value,
+                label: String(row?.label || value).trim() || value,
+            });
+        });
+
+        financialCurrencyOptions = sortCurrencyOptionRows(Array.from(merged.values()));
+    };
+    const resolveFinancialCurrencyOptions = (selected = 'VES') => {
+        const base = (financialCurrencyOptions.length ? financialCurrencyOptions : [{ value: 'VES', label: 'VES' }])
+            .map((row) => ({
+                value: normalizeCurrencyCode(row.value || row.label || '', ''),
+                label: String(row.label || row.value || '').trim(),
+                legacy: Boolean(row.legacy),
+            }))
+            .filter((row) => row.value !== '');
+
+        const normalizedSelected = normalizeCurrencyCode(selected, 'VES');
+        if (!base.some((row) => row.value === normalizedSelected)) {
+            base.push({
+                value: normalizedSelected,
+                label: `${normalizedSelected} | Sin tasa activa`,
+                legacy: true,
+            });
+        }
+
+        return sortCurrencyOptionRows(base);
+    };
+    const renderFinancialCurrencyOptions = (control, noteNode, selected = 'VES', dependentLabel = 'opciones vinculadas') => {
+        const normalizedSelected = normalizeCurrencyCode(selected, 'VES');
+        const options = resolveFinancialCurrencyOptions(normalizedSelected);
+        const selectedOption = options.find((row) => row.value === normalizedSelected) || options[0] || { value: 'VES', label: 'VES', legacy: false };
+
+        if (control instanceof HTMLSelectElement) {
+            control.innerHTML = options.map((row) => `
+                <option value="${e(row.value)}">${e(row.label || row.value)}</option>
+            `).join('');
+            control.value = selectedOption.value;
+            control.dataset.selectedCurrency = selectedOption.value;
+        } else {
+            writeCurrencyControlValue(control, selectedOption.value);
+        }
+
+        if (noteNode instanceof HTMLElement) {
+            const note = selectedOption.legacy
+                ? `La moneda actual no tiene una tasa activa registrada. Puedes conservarla para editar este registro, pero las nuevas selecciones dependen de tasas activas.`
+                : `Monedas disponibles segun las tasas activas registradas. Se filtran automaticamente las ${dependentLabel} por esta moneda.`;
+            noteNode.innerHTML = `<i class="bi bi-info-circle me-1" aria-hidden="true"></i>${e(note)}`;
+        }
+
+        return selectedOption.value;
+    };
+    const normalizeCuentaMoneda = () => {
+        return writeCurrencyControlValue(cuenta.moneda);
+    };
+    const renderCuentaCurrencyOptions = (selected = 'VES') => {
+        return renderFinancialCurrencyOptions(cuenta.moneda, cuenta.currencyNote, selected, 'opciones de metodos de pago');
+    };
+    const getCuentaCurrencyMirror = () => {
+        if (!(cuenta.form instanceof HTMLFormElement)) return null;
+
+        let mirror = cuenta.form.querySelector('.js-master-cuenta-moneda-mirror');
+        if (mirror instanceof HTMLInputElement) return mirror;
+
+        mirror = document.createElement('input');
+        mirror.type = 'hidden';
+        mirror.name = 'moneda';
+        mirror.className = 'js-master-cuenta-moneda-mirror';
+        cuenta.form.appendChild(mirror);
+        return mirror;
+    };
+    const setCuentaCurrencyLockState = (locked = false, currency = 'VES', movementCount = 0) => {
+        if (!(cuenta.moneda instanceof HTMLSelectElement)) return;
+
+        const normalizedCurrency = normalizeCurrencyCode(currency, 'VES');
+        cuenta.moneda.dataset.currencyLocked = locked ? '1' : '0';
+        cuenta.moneda.dataset.lockedValue = normalizedCurrency;
+        cuenta.moneda.dataset.movementCount = String(Math.max(0, Number(movementCount || 0)));
+
+        const mirror = getCuentaCurrencyMirror();
+        if (locked) {
+            cuenta.moneda.disabled = true;
+            cuenta.moneda.setAttribute('aria-disabled', 'true');
+            if (mirror instanceof HTMLInputElement) {
+                mirror.value = normalizedCurrency;
+            }
+            if (cuenta.currencyNote instanceof HTMLElement) {
+                const count = Math.max(0, Number(movementCount || 0));
+                const label = count === 1 ? 'movimiento registrado' : 'movimientos registrados';
+                cuenta.currencyNote.innerHTML = `<i class="bi bi-lock me-1" aria-hidden="true"></i>${e(`La cuenta ya tiene ${count} ${label}. La moneda queda bloqueada en ${normalizedCurrency}.`)}`;
+            }
+            return;
+        }
+
+        cuenta.moneda.disabled = false;
+        cuenta.moneda.removeAttribute('aria-disabled');
+        mirror?.remove();
+    };
+    const updateCuentaBalancePreview = (lockedValue = null) => {
+        if (!(cuenta.saldoActualPreview instanceof HTMLElement)) return;
+        const currentCurrency = readCurrencyControlValue(cuenta.moneda, 'VES');
+        if (typeof lockedValue === 'number') {
+            cuenta.saldoActualPreview.textContent = `${lockedValue.toFixed(2).replace('.', ',')} ${currentCurrency}`;
+            if (cuenta.saldoActualNote instanceof HTMLElement) {
+                cuenta.saldoActualNote.textContent = 'Saldo actual consolidado. Usa notas credito/debito para futuros ajustes.';
+            }
+            return;
+        }
+        const raw = cuenta.saldoInicial instanceof HTMLInputElement ? Number.parseFloat(String(cuenta.saldoInicial.value || '0')) : 0;
+        const value = Number.isFinite(raw) ? raw : 0;
+        cuenta.saldoActualPreview.textContent = `${value.toFixed(2).replace('.', ',')} ${currentCurrency}`;
+        if (cuenta.saldoActualNote instanceof HTMLElement) {
+            cuenta.saldoActualNote.textContent = 'Al guardar se registrara como saldo inicial y primer movimiento de la cuenta.';
+        }
+    };
+    const ensureMetodoOptions = async (force = false) => {
+        if (!force && metodoOptions.length) return true;
+        try {
+            const response = await fetch(urls.metodos.options, {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!response.ok) throw new Error('No se pudieron cargar los metodos de pago.');
+            const payload = await response.json();
+            syncFinancialCurrencyOptions(payload);
+            metodoOptions = Array.isArray(payload?.rows) ? payload.rows : [];
+            return true;
+        } catch (err) {
+            notify('error', err.message || 'No se pudieron cargar los metodos de pago.');
+            return false;
+        }
+    };
+    const ensureCuentaOptions = async (force = false) => {
+        if (!force && cuentaOptions.length) return true;
+        try {
+            const response = await fetch(urls.cuentasFinancieras.options, {
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!response.ok) throw new Error('No se pudieron cargar las cuentas financieras.');
+            const payload = await response.json();
+            syncFinancialCurrencyOptions(payload);
+            cuentasFinancierasReady = payload?.meta?.available !== false;
+            cuentasFinancierasUnavailableMessage = String(payload?.meta?.message || '').trim();
+            cuentaOptions = Array.isArray(payload?.rows) ? payload.rows : [];
+            return true;
+        } catch (err) {
+            notify('error', err.message || 'No se pudieron cargar las cuentas financieras.');
+            return false;
+        }
+    };
+    const renderCuentaMetodoOptions = (selectedIds = [], currency = '') => {
+        if (!(cuenta.metodosList instanceof HTMLElement)) return;
+        const selected = new Set(selectedIds.map((value) => Number(value)));
+        const normalizedCurrency = normalizeCurrencyCode(currency, 'VES');
+        if (!metodoOptions.length) {
+            cuenta.metodosList.innerHTML = '<div class="master-linked-empty">No hay metodos de pago activos disponibles.</div>';
+            return;
+        }
+        const compatibleRows = metodoOptions.filter((row) => normalizeCurrencyCode(row.moneda || '', '') === normalizedCurrency);
+        if (!compatibleRows.length) {
+            cuenta.metodosList.innerHTML = `<div class="master-linked-empty">No hay metodos activos en ${e(normalizedCurrency)}.</div>`;
+            return;
+        }
+        cuenta.metodosList.innerHTML = compatibleRows.map((row) => {
+            const rowCurrency = normalizeCurrencyCode(row.moneda || '', normalizedCurrency);
+            return `
+                <label class="master-linked-option">
+                    <input class="form-check-input mt-1 flex-shrink-0" type="checkbox" name="metodos_pago[]" value="${e(String(row.id))}" data-currency="${e(rowCurrency)}" ${selected.has(Number(row.id)) ? 'checked' : ''}>
+                    <span class="d-grid gap-1">
+                        <strong class="fw-semibold">${e(row.nombre || '-')}</strong>
+                        <small>${e(row.label || rowCurrency)}</small>
+                    </span>
+                </label>
+            `;
+        }).join('');
+    };
+    const renderMetodoCuentaOptions = (selectedIds = [], currency = '') => {
+        if (!(metodo.cuentasList instanceof HTMLElement)) return;
+        const selected = new Set(selectedIds.map((value) => Number(value)));
+        const normalizedCurrency = normalizeCurrencyCode(currency, 'VES');
+        if (!cuentaOptions.length) {
+            metodo.cuentasList.innerHTML = `<div class="master-linked-empty">${e(cuentasFinancierasReady ? 'No hay cuentas financieras activas disponibles.' : (cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.'))}</div>`;
+            return;
+        }
+        const compatibleRows = cuentaOptions.filter((row) => normalizeCurrencyCode(row.moneda || '', '') === normalizedCurrency);
+        if (!compatibleRows.length) {
+            metodo.cuentasList.innerHTML = `<div class="master-linked-empty">${e(cuentasFinancierasReady ? `No hay cuentas activas en ${normalizedCurrency}.` : (cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.'))}</div>`;
+            return;
+        }
+        metodo.cuentasList.innerHTML = compatibleRows.map((row) => {
+            const rowCurrency = normalizeCurrencyCode(row.moneda || '', normalizedCurrency);
+            return `
+                <label class="master-linked-option">
+                    <input class="form-check-input mt-1 flex-shrink-0" type="checkbox" name="cuentas_financieras[]" value="${e(String(row.id))}" data-currency="${e(rowCurrency)}" ${selected.has(Number(row.id)) ? 'checked' : ''}>
+                    <span class="d-grid gap-1">
+                        <strong class="fw-semibold">${e(row.nombre || '-')}</strong>
+                        <small>${e(row.label || rowCurrency)}</small>
+                    </span>
+                </label>
+            `;
+        }).join('');
+    };
+    const resolveLinkedSelectionCurrency = (form, selector) => {
+        if (!(form instanceof HTMLFormElement)) return '';
+
+        const currencies = Array.from(form.querySelectorAll(selector))
+            .map((node) => node instanceof HTMLInputElement ? normalizeCurrencyCode(node.dataset.currency || '', '') : '')
+            .filter((value) => value !== '');
+        const uniqueCurrencies = Array.from(new Set(currencies));
+
+        return uniqueCurrencies.length === 1 ? uniqueCurrencies[0] : '';
+    };
+    const sanitizeLinkedCurrencySelections = (formData, fieldName, options, currency) => {
+        if (!(formData instanceof FormData)) return { changed: false, selected: [] };
+
+        const normalizedCurrency = normalizeCurrencyCode(currency, 'VES');
+        const selected = formData.getAll(fieldName)
+            .map((value) => String(value || '').trim())
+            .filter((value) => value !== '');
+
+        if (!selected.length) {
+            return { changed: false, selected: [] };
+        }
+
+        const allowedIds = new Set(
+            options
+                .filter((row) => normalizeCurrencyCode(row?.moneda || '', '') === normalizedCurrency)
+                .map((row) => String(row?.id ?? '').trim())
+                .filter((value) => value !== '')
+        );
+
+        const filtered = selected.filter((value) => allowedIds.has(value));
+        if (filtered.length === selected.length) {
+            return { changed: false, selected: filtered.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0) };
+        }
+
+        formData.delete(fieldName);
+        filtered.forEach((value) => formData.append(fieldName, value));
+
+        return {
+            changed: true,
+            selected: filtered.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0),
+        };
+    };
+    const sanitizeCuentaLinkedSelections = (form, formData) => {
+        if (!(form instanceof HTMLFormElement) || form !== cuenta.form) return;
+
+        let currency = normalizeCurrencyCode(String(formData.get('moneda') || cuenta.moneda?.dataset.selectedCurrency || cuenta.moneda?.value || 'VES'), 'VES');
+        const selectedMethodCurrency = resolveLinkedSelectionCurrency(form, 'input[name="metodos_pago[]"]:checked');
+        if (selectedMethodCurrency !== '' && selectedMethodCurrency !== currency) {
+            currency = renderCuentaCurrencyOptions(selectedMethodCurrency);
+            if (cuenta.moneda instanceof HTMLSelectElement) {
+                cuenta.moneda.value = currency;
+                cuenta.moneda.dataset.selectedCurrency = currency;
+            }
+            formData.delete('moneda');
+            formData.append('moneda', currency);
+            updateCuentaBalancePreview(cuenta.saldoInicial instanceof HTMLInputElement && cuenta.saldoInicial.disabled ? Number(cuentaRows.get(Number(cuenta.id?.value || 0))?.saldo_actual ?? 0) : null);
+        }
+        const result = sanitizeLinkedCurrencySelections(formData, 'metodos_pago[]', metodoOptions, currency);
+        if (!result.changed) return;
+
+        renderCuentaMetodoOptions(result.selected, currency);
+        notify('warning', `Se limpiaron metodos de pago que no coinciden con la moneda ${currency}.`);
+    };
+    const sanitizeMetodoLinkedSelections = (form, formData) => {
+        if (!(form instanceof HTMLFormElement) || form !== metodo.form) return;
+
+        let currency = normalizeCurrencyCode(String(formData.get('moneda') || metodo.moneda?.dataset.selectedCurrency || metodo.moneda?.value || 'VES'), 'VES');
+        const selectedAccountCurrency = resolveLinkedSelectionCurrency(form, 'input[name="cuentas_financieras[]"]:checked');
+        if (selectedAccountCurrency !== '' && selectedAccountCurrency !== currency) {
+            currency = renderMetodoCurrencyOptions(selectedAccountCurrency);
+            if (metodo.moneda instanceof HTMLSelectElement) {
+                metodo.moneda.value = currency;
+                metodo.moneda.dataset.selectedCurrency = currency;
+            }
+            formData.delete('moneda');
+            formData.append('moneda', currency);
+        }
+        const result = sanitizeLinkedCurrencySelections(formData, 'cuentas_financieras[]', cuentaOptions, currency);
+        if (!result.changed) return;
+
+        renderMetodoCuentaOptions(result.selected, currency);
+        notify('warning', `Se limpiaron cuentas financieras que no coinciden con la moneda ${currency}.`);
+    };
+    const resetCuentaForm = async () => {
+        if (cuenta.form instanceof HTMLFormElement) cuenta.form.reset();
+        if (cuenta.id instanceof HTMLInputElement) cuenta.id.value = '';
+        if (cuenta.tipo instanceof HTMLSelectElement) cuenta.tipo.value = 'corriente';
+        if (cuenta.saldoInicial instanceof HTMLInputElement) {
+            cuenta.saldoInicial.value = '0';
+            cuenta.saldoInicial.disabled = false;
+        }
+        if (cuenta.permiteNegativo instanceof HTMLInputElement) cuenta.permiteNegativo.checked = false;
+        if (cuenta.activo instanceof HTMLInputElement) cuenta.activo.checked = true;
+        if (cuenta.title instanceof HTMLElement) cuenta.title.textContent = 'Nueva cuenta financiera';
+        clearCuentaErrors();
+        await ensureMetodoOptions();
+        const currency = renderCuentaCurrencyOptions('VES');
+        setCuentaCurrencyLockState(false, currency, 0);
+        updateCuentaBalancePreview();
+        renderCuentaMetodoOptions([], currency);
+    };
     const clearMetodoErrors = () => {
         [metodo.nombre, metodo.tipo, metodo.moneda, metodo.icono].forEach((n) => n?.classList.remove('is-invalid'));
-        [metodo.errNombre, metodo.errTipo, metodo.errMoneda, metodo.errIcono].forEach((n) => { if (n) n.textContent = ''; });
+        [metodo.errNombre, metodo.errTipo, metodo.errMoneda, metodo.errIcono, metodo.errCuentasFinancieras].forEach((n) => { if (n) n.textContent = ''; });
     };
     const setMetodoError = (field, msg) => {
         const map = {
@@ -1871,6 +2561,7 @@ if (root) {
             tipo: [metodo.tipo, metodo.errTipo],
             moneda: [metodo.moneda, metodo.errMoneda],
             icono: [metodo.icono, metodo.errIcono],
+            cuentas_financieras: [null, metodo.errCuentasFinancieras],
         };
         const target = map[field];
         if (!target) return;
@@ -1878,8 +2569,10 @@ if (root) {
         if (target[1]) target[1].textContent = msg;
     };
     const normalizeMetodoMoneda = () => {
-        if (!(metodo.moneda instanceof HTMLInputElement)) return;
-        metodo.moneda.value = metodo.moneda.value.toUpperCase().replace(/\s+/g, '').slice(0, 10);
+        return writeCurrencyControlValue(metodo.moneda);
+    };
+    const renderMetodoCurrencyOptions = (selected = 'VES') => {
+        return renderFinancialCurrencyOptions(metodo.moneda, metodo.currencyNote, selected, 'cuentas financieras');
     };
     const clearMetodoPreviewObjectUrl = () => {
         if (metodoPreviewObjectUrl) {
@@ -1945,11 +2638,11 @@ if (root) {
             if (metodo.participaArqueoCaja instanceof HTMLInputElement) metodo.participaArqueoCaja.checked = false;
         }
     };
-    const resetMetodoForm = () => {
+    const resetMetodoForm = async () => {
         if (metodo.form instanceof HTMLFormElement) metodo.form.reset();
         if (metodo.id) metodo.id.value = '';
         if (metodo.tipo instanceof HTMLSelectElement) metodo.tipo.value = 'efectivo';
-        if (metodo.moneda instanceof HTMLInputElement) metodo.moneda.value = 'VES';
+        writeCurrencyControlValue(metodo.moneda, 'VES');
         if (metodo.activo instanceof HTMLInputElement) metodo.activo.checked = true;
         if (metodo.permiteCambio instanceof HTMLInputElement) metodo.permiteCambio.checked = true;
         if (metodo.usaEnCaja instanceof HTMLInputElement) metodo.usaEnCaja.checked = true;
@@ -1963,6 +2656,9 @@ if (root) {
         clearMetodoPreviewObjectUrl();
         setMetodoIconPreview(defaultMetodoIconUrl, 'Sin icono cargado, se usara el icono por defecto.');
         clearMetodoErrors();
+        await ensureCuentaOptions();
+        const currency = renderMetodoCurrencyOptions('VES');
+        renderMetodoCuentaOptions([], currency);
         syncMetodoChangeAvailability();
         syncMetodoCashFlags();
     };
@@ -2243,17 +2939,57 @@ if (root) {
         normalizeListaMoneda();
         listaModal?.show();
     };
-    const openCreateMetodo = () => {
-        resetMetodoForm();
+    const openCreateCuenta = async () => {
+        if (!cuentasFinancierasReady) {
+            notify('error', cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.');
+            return;
+        }
+        await resetCuentaForm();
+        cuentaModal?.show();
+    };
+    const openEditCuenta = async (rec) => {
+        if (!rec || !cuentasFinancierasReady) {
+            if (!cuentasFinancierasReady) {
+                notify('error', cuentasFinancierasUnavailableMessage || 'Las tablas de cuentas financieras aun no estan disponibles.');
+            }
+            return;
+        }
+        await resetCuentaForm();
+        if (cuenta.id instanceof HTMLInputElement) cuenta.id.value = String(rec.id ?? '');
+        if (cuenta.nombre instanceof HTMLInputElement) cuenta.nombre.value = rec.nombre ?? '';
+        if (cuenta.institucion instanceof HTMLInputElement) cuenta.institucion.value = rec.institucion ?? '';
+        if (cuenta.tipo instanceof HTMLSelectElement) cuenta.tipo.value = rec.tipo_cuenta ?? 'corriente';
+        const currency = renderCuentaCurrencyOptions(String(rec.moneda ?? 'VES'));
+        setCuentaCurrencyLockState(!Boolean(rec.can_change_currency ?? true), currency, Number(rec.movimientos_count ?? 0));
+        if (cuenta.titular instanceof HTMLInputElement) cuenta.titular.value = rec.titular ?? '';
+        if (cuenta.documento instanceof HTMLInputElement) cuenta.documento.value = rec.documento_titular ?? '';
+        if (cuenta.numero instanceof HTMLInputElement) cuenta.numero.value = rec.numero_cuenta ?? '';
+        if (cuenta.telefono instanceof HTMLInputElement) cuenta.telefono.value = rec.telefono ?? '';
+        if (cuenta.email instanceof HTMLInputElement) cuenta.email.value = rec.email ?? '';
+        if (cuenta.descripcion instanceof HTMLTextAreaElement) cuenta.descripcion.value = rec.descripcion ?? '';
+        if (cuenta.saldoInicial instanceof HTMLInputElement) {
+            cuenta.saldoInicial.value = String(rec.saldo_inicial ?? 0);
+            cuenta.saldoInicial.disabled = true;
+        }
+        if (cuenta.permiteNegativo instanceof HTMLInputElement) cuenta.permiteNegativo.checked = Boolean(rec.permite_saldo_negativo);
+        if (cuenta.activo instanceof HTMLInputElement) cuenta.activo.checked = Boolean(rec.activo);
+        if (cuenta.title instanceof HTMLElement) cuenta.title.textContent = 'Editar cuenta financiera';
+        clearCuentaErrors();
+        renderCuentaMetodoOptions(Array.isArray(rec.metodos_pago_ids) ? rec.metodos_pago_ids : [], currency);
+        updateCuentaBalancePreview(Number(rec.saldo_actual ?? 0));
+        cuentaModal?.show();
+    };
+    const openCreateMetodo = async () => {
+        await resetMetodoForm();
         metodoModal?.show();
     };
-    const openEditMetodo = (rec) => {
+    const openEditMetodo = async (rec) => {
         if (!rec) return;
-        resetMetodoForm();
+        await resetMetodoForm();
         if (metodo.id) metodo.id.value = String(rec.id ?? '');
         if (metodo.nombre instanceof HTMLInputElement) metodo.nombre.value = rec.nombre ?? '';
         if (metodo.tipo instanceof HTMLSelectElement) metodo.tipo.value = rec.tipo ?? 'efectivo';
-        if (metodo.moneda instanceof HTMLInputElement) metodo.moneda.value = String(rec.moneda ?? 'VES').toUpperCase();
+        const currency = renderMetodoCurrencyOptions(String(rec.moneda ?? 'VES'));
         if (metodo.activo instanceof HTMLInputElement) metodo.activo.checked = Boolean(rec.activo);
         if (metodo.permiteCambio instanceof HTMLInputElement) metodo.permiteCambio.checked = Boolean(rec.permite_cambio);
         if (metodo.usaEnCaja instanceof HTMLInputElement) metodo.usaEnCaja.checked = Boolean(rec.usa_en_caja);
@@ -2273,7 +3009,7 @@ if (root) {
             setMetodoIconPreview(iconoUrl, 'Icono personalizado activo. Puedes reemplazarlo o volver al predeterminado.');
         }
         clearMetodoErrors();
-        normalizeMetodoMoneda();
+        renderMetodoCuentaOptions(Array.isArray(rec.cuentas_financieras_ids) ? rec.cuentas_financieras_ids : [], currency);
         syncMetodoChangeAvailability();
         syncMetodoCashFlags();
         metodoModal?.show();
@@ -2426,29 +3162,16 @@ if (root) {
 
     const submitEntity = async (entity, form, submitBtn, endpoints, onError, successMsg) => {
         const formData = new FormData(form);
+        normalizeFormNumericControls(form, formData);
+        normalizeFormBooleanControls(form, formData);
+        syncMasterCurrencyFieldForSubmit(form, formData);
+        sanitizeCuentaLinkedSelections(form, formData);
+        sanitizeMetodoLinkedSelections(form, formData);
+        setFormErrorSummary(form, '');
         const id = formData.get('id');
         const hasId = id !== null && String(id).trim() !== '';
         const endpoint = hasId ? endpoints.update.replace('__id__', encodeURIComponent(String(id))) : endpoints.store;
         if (hasId) formData.append('_method', 'PUT');
-        [
-            'activo',
-            'aprobado',
-            'usar_icono_default',
-            'permite_cambio',
-            'usa_en_caja',
-            'usa_en_apertura_caja',
-            'requiere_declaracion_cierre',
-            'participa_arqueo_caja',
-            'abre_gaveta',
-            'permite_fallback_manual',
-            'limpiar_credenciales',
-            'usa_caja_registradora',
-            'apertura_automatica',
-        ].forEach((field) => {
-            if (form.querySelector(`[name="${field}"]`) === null) return;
-            if (!formData.has(field)) formData.append(field, '0');
-            else formData.set(field, '1');
-        });
         if (submitBtn instanceof HTMLButtonElement) submitBtn.disabled = true;
         try {
             const response = await fetch(endpoint, {
@@ -2459,10 +3182,45 @@ if (root) {
             if (response.status === 422) {
                 const payload = await response.json();
                 const errors = payload.errors || {};
-                Object.keys(errors).forEach((field) => onError(field, Array.isArray(errors[field]) ? errors[field][0] : String(errors[field])));
+                const fallbackMessage = String(payload?.message || '').trim();
+                let firstField = '';
+                let firstMessage = '';
+                Object.keys(errors).forEach((field) => {
+                    const message = Array.isArray(errors[field]) ? errors[field][0] : String(errors[field]);
+                    onError(field, message);
+                    if (firstMessage === '') {
+                        firstField = field;
+                        firstMessage = String(message || '').trim();
+                    }
+                });
+                if (firstMessage !== '') {
+                    notify('error', firstMessage);
+                } else if (fallbackMessage !== '') {
+                    notify('error', fallbackMessage);
+                }
+                setFormErrorSummary(form, firstMessage || fallbackMessage);
+                const firstInvalid = form.querySelector('.is-invalid')
+                    || (firstField ? form.querySelector(`[name="${CSS.escape(firstField)}"], [name="${CSS.escape(firstField)}[]"]`) : null);
+                if (firstInvalid instanceof HTMLElement) {
+                    firstInvalid.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+                    if (firstInvalid instanceof HTMLInputElement || firstInvalid instanceof HTMLSelectElement || firstInvalid instanceof HTMLTextAreaElement) {
+                        firstInvalid.focus({ preventScroll: true });
+                    }
+                }
                 return false;
             }
-            if (!response.ok) throw new Error(`No se pudo guardar ${entity}.`);
+            if (!response.ok) {
+                let message = `No se pudo guardar ${entity}.`;
+                try {
+                    const payload = await response.json();
+                    const serverMessage = String(payload?.message || '').trim();
+                    if (serverMessage !== '') message = serverMessage;
+                } catch {
+                    // Ignore non-JSON error responses.
+                }
+                setFormErrorSummary(form, message);
+                throw new Error(message);
+            }
             notify('success', hasId ? `${successMsg} actualizado correctamente.` : `${successMsg} creado correctamente.`);
             return true;
         } catch (err) {
@@ -2496,6 +3254,131 @@ if (root) {
         }
     };
 
+    const deleteCuentaFinanciera = async (id) => {
+        if (!Number.isInteger(id) || id <= 0) return;
+        const record = cuentaRows.get(id) || {};
+        const label = String(record?.nombre || `#${id}`).trim();
+        const result = await window.BISAlerts.confirm({
+            icon: 'warning',
+            title: 'Eliminar cuenta financiera',
+            html: `
+                <div class="text-start">
+                    <p class="mb-2">Se eliminara la cuenta <strong>${e(label)}</strong>.</p>
+                    <p class="mb-0 text-muted">Los movimientos, notas y demas registros historicos se conservaran sin cambios. Escribe <strong>CONFIRMAR</strong> para continuar.</p>
+                </div>
+            `,
+            input: 'text',
+            inputLabel: 'Confirmacion obligatoria',
+            inputPlaceholder: 'CONFIRMAR',
+            inputAttributes: {
+                autocapitalize: 'characters',
+                autocomplete: 'off',
+                spellcheck: 'false',
+            },
+            showCancelButton: true,
+            confirmButtonText: 'Eliminar cuenta',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#b42318',
+            cancelButtonColor: '#6b7280',
+            focusConfirm: false,
+            preConfirm: (value) => {
+                if (String(value || '').trim().toUpperCase() !== 'CONFIRMAR') {
+                    window.BISAlerts?.showValidationMessage?.('Debes escribir CONFIRMAR exactamente para eliminar la cuenta.');
+                    return false;
+                }
+                return 'CONFIRMAR';
+            },
+        });
+
+        if (!result?.isConfirmed) return;
+
+        const formData = new FormData();
+        formData.append('_method', 'DELETE');
+        formData.append('force_delete', '1');
+        formData.append('force_confirmation', 'CONFIRMAR');
+
+        try {
+            const response = await fetch(urls.cuentasFinancieras.destroy.replace('__id__', encodeURIComponent(String(id))), {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': csrfToken, Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                body: formData,
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(payload.message || 'No se pudo eliminar la cuenta financiera.');
+            }
+            notify('success', String(payload.message || 'Cuenta financiera eliminada correctamente.'));
+            await loadCurrent();
+        } catch (err) {
+            notify('error', err.message || 'No se pudo eliminar la cuenta financiera.');
+        }
+    };
+
+    const initTabsTrackInteractions = () => {
+        if (!(ui.tabsTrack instanceof HTMLElement)) return;
+        let dragState = null;
+        let suppressClickUntil = 0;
+        const ownerWindow = ui.tabsTrack.ownerDocument?.defaultView || window;
+
+        const stopDrag = () => {
+            ui.tabsTrack.classList.remove('is-dragging');
+            ownerWindow.removeEventListener('pointermove', handlePointerMove, true);
+            ownerWindow.removeEventListener('pointerup', handlePointerUp, true);
+            ownerWindow.removeEventListener('pointercancel', handlePointerCancel, true);
+            dragState = null;
+        };
+
+        const handlePointerMove = (event) => {
+            if (!dragState || event.pointerId !== dragState.pointerId) return;
+            const deltaX = Number(event.clientX || 0) - dragState.startX;
+            if (Math.abs(deltaX) > 6 && !dragState.moved) {
+                dragState.moved = true;
+                ui.tabsTrack.classList.add('is-dragging');
+            }
+            if (!dragState.moved) return;
+            ui.tabsTrack.scrollLeft = dragState.startScrollLeft - deltaX;
+            event.preventDefault();
+        };
+
+        const handlePointerUp = (event) => {
+            if (!dragState || event.pointerId !== dragState.pointerId) return;
+            if (dragState.moved) {
+                suppressClickUntil = Date.now() + 220;
+            }
+            stopDrag();
+        };
+
+        const handlePointerCancel = (event) => {
+            if (!dragState || event.pointerId !== dragState.pointerId) return;
+            stopDrag();
+        };
+
+        ui.tabsTrack.addEventListener('wheel', (event) => {
+            if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+            event.preventDefault();
+            ui.tabsTrack.scrollLeft += event.deltaY;
+        }, { passive: false });
+
+        ui.tabsTrack.addEventListener('pointerdown', (event) => {
+            if (event.pointerType === 'mouse' && event.button !== 0) return;
+            dragState = {
+                pointerId: event.pointerId,
+                startX: Number(event.clientX || 0),
+                startScrollLeft: ui.tabsTrack.scrollLeft,
+                moved: false,
+            };
+            ownerWindow.addEventListener('pointermove', handlePointerMove, true);
+            ownerWindow.addEventListener('pointerup', handlePointerUp, true);
+            ownerWindow.addEventListener('pointercancel', handlePointerCancel, true);
+        });
+
+        ui.tabsTrack.addEventListener('click', (event) => {
+            if (Date.now() >= suppressClickUntil) return;
+            event.preventDefault();
+            event.stopPropagation();
+        }, true);
+    };
+
     ui.tableButtons.forEach((btn) => {
         btn.addEventListener('click', () => {
             const key = btn.dataset.key;
@@ -2504,6 +3387,7 @@ if (root) {
             currentPage = 1;
             activateButton(currentKey);
             syncTableSelect(currentKey);
+            scrollActiveTableIntoView(currentKey);
             setCreateButton(currentKey);
             setStatsVisible(currentKey === 'sucursales');
             loadCurrent();
@@ -2517,6 +3401,7 @@ if (root) {
             currentKey = key;
             currentPage = 1;
             activateButton(currentKey);
+            scrollActiveTableIntoView(currentKey);
             setCreateButton(currentKey);
             setStatsVisible(currentKey === 'sucursales');
             loadCurrent();
@@ -2552,7 +3437,20 @@ if (root) {
         ui.refresh.addEventListener('click', () => {
             if (currentKey === 'almacenes') almBranches = [];
             if (currentKey === 'series_correlativos') serieBranches = [];
-            if (currentKey === 'tasas_cambio') tasaCurrencies = [];
+            if (currentKey === 'tasas_cambio') {
+                tasaCurrencies = [];
+                financialCurrencyOptions = [];
+                metodoOptions = [];
+                cuentaOptions = [];
+            }
+            if (currentKey === 'cuentas_financieras') {
+                financialCurrencyOptions = [];
+                metodoOptions = [];
+            }
+            if (currentKey === 'metodos_pago') {
+                financialCurrencyOptions = [];
+                cuentaOptions = [];
+            }
             if (currentKey === 'biopago_configuraciones') biopagoOptions.loaded = false;
             loadCurrent();
         });
@@ -2568,6 +3466,7 @@ if (root) {
             if (currentKey === 'tasas_cambio') return openCreateTasa();
             if (currentKey === 'producto_categorias') return openCreateCat();
             if (currentKey === 'listas_precios') return openCreateLista();
+            if (currentKey === 'cuentas_financieras') return openCreateCuenta();
             if (currentKey === 'metodos_pago') return openCreateMetodo();
             if (currentKey === 'biopago_configuraciones') return openCreateBiopago();
         });
@@ -2638,6 +3537,14 @@ if (root) {
             if (edit instanceof HTMLElement) return openEditLista(listaRows.get(Number(edit.dataset.id)));
             const del = t.closest('.js-master-lista-delete');
             if (del instanceof HTMLElement) return deleteEntity(Number(del.dataset.id), urls.listas.destroy, 'Eliminar lista de precios', 'Esta accion eliminara la lista de precios seleccionada y sus productos asociados. Deseas continuar?', 'Lista de precios eliminada correctamente.');
+            return;
+        }
+
+        if (currentKey === 'cuentas_financieras') {
+            const edit = t.closest('.js-master-cuenta-edit');
+            if (edit instanceof HTMLElement) return openEditCuenta(cuentaRows.get(Number(edit.dataset.id)));
+            const del = t.closest('.js-master-cuenta-delete');
+            if (del instanceof HTMLElement) return deleteCuentaFinanciera(Number(del.dataset.id));
             return;
         }
 
@@ -2739,6 +3646,9 @@ if (root) {
             const ok = await submitEntity('la tasa', tasa.form, tasa.submit, { store: urls.tasas.store, update: urls.tasas.update }, setTasaError, 'Tasa');
             if (!ok) return;
             tasaModal?.hide();
+            financialCurrencyOptions = [];
+            metodoOptions = [];
+            cuentaOptions = [];
             currentPage = 1;
             await loadCurrent();
         });
@@ -2768,6 +3678,20 @@ if (root) {
             await loadCurrent();
         });
     }
+    if (cuenta.form) {
+        cuenta.form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (!(cuenta.form instanceof HTMLFormElement)) return;
+            normalizeCuentaMoneda();
+            clearCuentaErrors();
+            const ok = await submitEntity('la cuenta financiera', cuenta.form, cuenta.submit, { store: urls.cuentasFinancieras.store, update: urls.cuentasFinancieras.update }, setCuentaError, 'Cuenta financiera');
+            if (!ok) return;
+            cuentaModal?.hide();
+            currentPage = 1;
+            await loadCurrent();
+            cuentaOptions = [];
+        });
+    }
     if (metodo.form) {
         metodo.form.addEventListener('submit', async (event) => {
             event.preventDefault();
@@ -2779,6 +3703,8 @@ if (root) {
             metodoModal?.hide();
             currentPage = 1;
             await loadCurrent();
+            metodoOptions = [];
+            cuentaOptions = [];
         });
     }
     if (posEquipo.form) {
@@ -2840,9 +3766,27 @@ if (root) {
         lista.moneda.addEventListener('input', normalizeListaMoneda);
         lista.moneda.addEventListener('blur', normalizeListaMoneda);
     }
-    if (metodo.moneda instanceof HTMLInputElement) {
-        metodo.moneda.addEventListener('input', normalizeMetodoMoneda);
-        metodo.moneda.addEventListener('blur', normalizeMetodoMoneda);
+    if (cuenta.moneda instanceof HTMLSelectElement) {
+        cuenta.moneda.addEventListener('change', () => {
+            const currentCurrency = renderCuentaCurrencyOptions(cuenta.moneda.value);
+            renderCuentaMetodoOptions(
+                Array.from(cuenta.form?.querySelectorAll('input[name=\"metodos_pago[]\"]:checked') || []).map((node) => Number(node.value)),
+                currentCurrency
+            );
+            updateCuentaBalancePreview(cuenta.saldoInicial instanceof HTMLInputElement && cuenta.saldoInicial.disabled ? Number(cuentaRows.get(Number(cuenta.id?.value || 0))?.saldo_actual ?? 0) : null);
+        });
+    }
+    if (cuenta.saldoInicial instanceof HTMLInputElement) {
+        cuenta.saldoInicial.addEventListener('input', () => updateCuentaBalancePreview());
+    }
+    if (metodo.moneda instanceof HTMLSelectElement) {
+        metodo.moneda.addEventListener('change', () => {
+            const currentCurrency = renderMetodoCurrencyOptions(metodo.moneda.value);
+            renderMetodoCuentaOptions(
+                Array.from(metodo.form?.querySelectorAll('input[name=\"cuentas_financieras[]\"]:checked') || []).map((node) => Number(node.value)),
+                currentCurrency
+            );
+        });
     }
     if (metodo.tipo instanceof HTMLSelectElement) {
         metodo.tipo.addEventListener('change', () => {
@@ -2896,8 +3840,18 @@ if (root) {
 
     activateButton(currentKey);
     syncTableSelect(currentKey);
+    scrollActiveTableIntoView(currentKey);
     setCreateButton(currentKey);
     setStatsVisible(currentKey === 'sucursales');
+    initTabsTrackInteractions();
     initTooltips();
     loadCurrent();
 }
+
+};
+
+initConfiguracionMaestrasModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail?.root : document;
+    initConfiguracionMaestrasModule(scope);
+});

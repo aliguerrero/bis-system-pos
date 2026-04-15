@@ -1,7 +1,10 @@
-import QRCode from 'qrcode';
+﻿import QRCode from 'qrcode';
 import { toBlob } from 'html-to-image';
 
-const root = document.getElementById('tienda-online-config-app');
+
+const initConfiguracionTiendaOnlineModule = (scope = document) => {
+    const root = scope.querySelector('#tienda-online-config-app');
+
 
 if (root) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
@@ -1259,3 +1262,11 @@ if (root) {
         renderInspector();
     });
 }
+
+};
+
+initConfiguracionTiendaOnlineModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initConfiguracionTiendaOnlineModule(scope);
+});

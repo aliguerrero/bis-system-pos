@@ -7,9 +7,6 @@
     <title>{{ config('app.name', 'BIS Laravel') }}</title>
     <link rel="icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
     <link rel="shortcut icon" href="{{ asset('favicon.ico') }}">
-    <link rel="preconnect" href="https://cdn.jsdelivr.net">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     @php
         $hasViteManifest = file_exists(public_path('build/manifest.json')) || file_exists(public_path('hot'));
     @endphp
@@ -36,6 +33,15 @@
 @php
     $flash = session('flash', []);
     $user = auth()->user();
+    $userAccess = app(\App\Support\UserAccessService::class);
+    $roleNames = $user !== null ? $userAccess->resolveRoleNames((int) $user->id) : [];
+    $roleSummary = $userAccess->formatRoleList($roleNames);
+    $hasAdminAccess = $userAccess->hasAdministrativeAccess($roleNames);
+    $canUsePos = $userAccess->canUsePos($roleNames);
+    $canUseDelivery = $userAccess->canUseDelivery($roleNames);
+    $isDeliveryOnly = $canUseDelivery && !$hasAdminAccess && !$canUsePos;
+    $appBasePath = rtrim(request()->getBaseUrl(), '/');
+    $logoutAction = ($appBasePath === '' ? '' : $appBasePath) . '/logout';
     $headerEquipoNombre = null;
     if ($user !== null) {
         try {
@@ -57,8 +63,15 @@
         }
     }
     $isPosRoute = request()->routeIs('ventas.panel.index');
-    $isRemoteReaderMobile = request()->routeIs('inventario.lector-remoto.index') && request()->boolean('movil');
-    $quickRatesReadOnly = $isPosRoute;
+    $showQuickRates = $hasAdminAccess || $isPosRoute;
+    $isRemoteReaderMobile = (request()->routeIs('inventario.lector-remoto.index')
+        || (request()->routeIs('inventario.index') && trim((string) request()->query('tab')) === 'lector-remoto'))
+        && request()->boolean('movil');
+    $quickRatesReadOnly = $isPosRoute || !$hasAdminAccess;
+    $quickRatesUrl = $showQuickRates ? route('util.tasas.quick') : '';
+    $quickRatesAutoUrl = $showQuickRates ? route('util.tasas.quick.auto') : '';
+    $quickRatesManualUrl = $showQuickRates ? route('util.tasas.quick.manual') : '';
+    $remoteEventsUrl = (! $isPosRoute || $hasAdminAccess) ? route('inventario.lector-remoto.desktop.eventos') : '';
     $menuSections = [
         [
             'title' => 'Dashboards',
@@ -70,102 +83,126 @@
             'title' => 'Comercial',
             'items' => [
                 [
+                    'label' => 'POS de venta',
+                    'icon' => 'bi-grid-3x3-gap',
+                    'route' => 'ventas.panel.index',
+                    'active' => ['ventas.panel.*'],
+                ],
+                [
                     'label' => 'Ventas',
                     'icon' => 'bi-receipt-cutoff',
-                    'active' => ['ventas.*'],
-                    'default_open' => true,
-                    'children' => [
-                        ['label' => 'Panel ventas', 'icon' => 'bi-grid-3x3-gap', 'route' => 'ventas.panel.index', 'active' => ['ventas.panel.*']],
-                        ['label' => 'Administracion POS', 'icon' => 'bi-kanban', 'route' => 'ventas.admin.index', 'active' => ['ventas.admin.*']],
-                        ['label' => 'Documentos fiscales', 'icon' => 'bi-file-earmark-text', 'route' => 'ventas.documentos.index', 'active' => ['ventas.documentos.*']],
-                        ['label' => 'Cobros y pagos', 'icon' => 'bi-cash-stack', 'route' => 'ventas.pagos.index', 'active' => ['ventas.pagos.*']],
-                        ['label' => 'Historial cierre Z', 'icon' => 'bi-safe2', 'route' => 'ventas.cierre-z.index', 'active' => ['ventas.cierre-z.*']],
-                        ['label' => 'Notas C/D', 'icon' => 'bi-journal-check', 'route' => 'ventas.notas.index', 'active' => ['ventas.notas.*']],
-                        ['label' => 'Movimientos IGTF', 'icon' => 'bi-percent', 'route' => 'ventas.igtf.index', 'active' => ['ventas.igtf.*']],
+                    'route' => 'ventas.hub.index',
+                    'route_params' => ['tab' => 'administracion-pos'],
+                    'active' => [
+                        'ventas.hub.*',
+                        'ventas.admin.*',
+                        'ventas.documentos.*',
+                        'ventas.pagos.*',
+                        'ventas.cierre-z.*',
+                        'ventas.notas.*',
+                        'ventas.igtf.*',
                     ],
                 ],
                 [
                     'label' => 'Inventario',
                     'icon' => 'bi-box-seam',
-                    'children' => [
-                        ['label' => 'Productos', 'icon' => 'bi-upc-scan', 'route' => 'productos.index', 'active' => ['productos.*']],
-                        ['label' => 'Proveedores', 'icon' => 'bi-truck', 'route' => 'inventario.proveedores.index', 'active' => ['inventario.proveedores.*']],
-                        ['label' => 'Lector movil remoto', 'icon' => 'bi-phone', 'route' => 'inventario.lector-remoto.index', 'active' => ['inventario.lector-remoto.*']],
-                        ['label' => 'Componentes', 'icon' => 'bi-diagram-3', 'route' => 'inventario.componentes.index', 'active' => ['inventario.componentes.*']],
-                        ['label' => 'Stock por almacen', 'icon' => 'bi-boxes', 'route' => 'inventario.stock.index', 'active' => ['inventario.stock.*']],
-                        ['label' => 'Movimientos', 'icon' => 'bi-arrow-left-right', 'route' => 'inventario.movimientos.index', 'active' => ['inventario.movimientos.*']],
-                        ['label' => 'Transferencias', 'icon' => 'bi-truck', 'route' => 'inventario.transferencias.index', 'active' => ['inventario.transferencias.*']],
+                    'route' => 'inventario.index',
+                    'route_params' => ['tab' => 'productos'],
+                    'active' => [
+                        'inventario.index',
+                        'inventario.componentes.*',
+                        'inventario.stock.*',
+                        'inventario.movimientos.*',
+                        'inventario.transferencias.*',
+                        'inventario.proveedores.*',
+                        'inventario.lector-remoto.*',
+                        'inventario.etiquetas.*',
+                        'productos.*',
                     ],
                 ],
                 [
                     'label' => 'Clientes',
                     'icon' => 'bi-people',
-                    'children' => [
-                        ['label' => 'Panel clientes', 'icon' => 'bi-person-vcard', 'route' => 'clientes.maestro.index', 'active' => ['clientes.maestro.*']],
-                        ['label' => 'Ventas por cliente', 'icon' => 'bi-receipt-cutoff', 'route' => 'clientes.ventas.index', 'active' => ['clientes.ventas.*']],
-                        ['label' => 'Pagos', 'icon' => 'bi-cash-stack', 'route' => 'clientes.pagos.index', 'active' => ['clientes.pagos.*']],
-                        ['label' => 'Documentos por cliente', 'icon' => 'bi-file-earmark-text', 'route' => 'clientes.documentos.index', 'active' => ['clientes.documentos.*']],
-                        ['label' => 'Notas por cliente', 'icon' => 'bi-journal-check', 'route' => 'clientes.notas.index', 'active' => ['clientes.notas.*']],
+                    'route' => 'clientes.hub.index',
+                    'route_params' => ['tab' => 'panel-clientes'],
+                    'active' => [
+                        'clientes.hub.*',
+                        'clientes.maestro.*',
+                        'clientes.ventas.*',
+                        'clientes.pagos.*',
+                        'clientes.documentos.*',
+                        'clientes.notas.*',
                     ],
                 ],
                 ['label' => 'Servicios', 'icon' => 'bi-briefcase', 'route' => 'servicios.index', 'active' => ['servicios.*']],
                 [
                     'label' => 'Seguridad',
                     'icon' => 'bi-shield-lock',
-                    'active' => ['seguridad.*'],
-                    'children' => [
-                        ['label' => 'Usuarios', 'icon' => 'bi-person-gear', 'route' => 'seguridad.usuarios.index', 'active' => ['seguridad.usuarios.*']],
-                        ['label' => 'Roles', 'icon' => 'bi-person-badge', 'route' => 'seguridad.roles.index', 'active' => ['seguridad.roles.*']],
-                        ['label' => 'Auditoria', 'icon' => 'bi-journal-text', 'route' => 'seguridad.auditoria.index', 'active' => ['seguridad.auditoria.*']],
-                        ['label' => 'Monitoreo equipos', 'icon' => 'bi-display', 'route' => 'inventario.equipos-monitor.index', 'active' => ['inventario.equipos-monitor.*']],
-                        ['label' => 'Intentos de acceso', 'icon' => 'bi-shield-exclamation', 'route' => 'seguridad.throttle.index', 'active' => ['seguridad.throttle.*']],
+                    'route' => 'seguridad.hub.index',
+                    'route_params' => ['tab' => 'usuarios'],
+                    'active' => [
+                        'seguridad.hub.*',
+                        'seguridad.usuarios.*',
+                        'seguridad.roles.*',
+                        'seguridad.auditoria.*',
+                        'seguridad.throttle.*',
+                        'inventario.equipos-monitor.*',
                     ],
                 ],
                 [
                     'label' => 'Reportes',
                     'icon' => 'bi-bar-chart-line',
-                    'active' => ['reportes.*'],
-                    'children' => [
-                        ['label' => 'Reporte ventas', 'icon' => 'bi-graph-up-arrow', 'route' => 'reportes.ventas.index', 'active' => ['reportes.ventas.*']],
-                        ['label' => 'Reporte inventario', 'icon' => 'bi-boxes', 'route' => 'reportes.inventario.index', 'active' => ['reportes.inventario.*']],
-                        ['label' => 'Reporte finanzas', 'icon' => 'bi-currency-exchange', 'route' => 'reportes.finanzas.index', 'active' => ['reportes.finanzas.*']],
+                    'route' => 'reportes.hub.index',
+                    'route_params' => ['tab' => 'ventas'],
+                    'active' => [
+                        'reportes.hub.*',
+                        'reportes.ventas.*',
+                        'reportes.inventario.*',
+                        'reportes.finanzas.*',
                     ],
                 ],
                 [
                     'label' => 'Tienda',
                     'icon' => 'bi-shop',
-                    'active' => ['config.tienda-online.*'],
-                    'children' => [
-                        [
-                            'label' => 'Tienda online',
-                            'icon' => 'bi-phone',
-                            'route' => 'config.tienda-online.index',
-                            'route_params' => ['tab' => 'tienda'],
-                            'active' => ['config.tienda-online.*'],
-                        ],
-                        [
-                            'label' => 'Plantilla QR',
-                            'icon' => 'bi-qr-code',
-                            'route' => 'config.tienda-online.index',
-                            'route_params' => ['tab' => 'qr'],
-                            'active' => ['config.tienda-online.*'],
-                        ],
+                    'route' => 'tienda.hub.index',
+                    'route_params' => ['tab' => 'tienda-online'],
+                    'active' => [
+                        'tienda.hub.*',
+                        'config.tienda-online.*',
+                        'tienda.delivery.*',
                     ],
                 ],
                 [
-                    'label' => 'Configuracion',
+                    'label' => 'Ajustes',
                     'icon' => 'bi-sliders2',
-                    'active' => ['config.maestras.*', 'config.tickets.*', 'config.cash-close-tickets.*', 'config.printers.*'],
-                    'children' => [
-                        ['label' => 'Tablas maestras', 'icon' => 'bi-table', 'route' => 'config.maestras.index', 'active' => ['config.maestras.*']],
-                        ['label' => 'Tickets termicos', 'icon' => 'bi-printer', 'route' => 'config.tickets.index', 'active' => ['config.tickets.*']],
-                        ['label' => 'Tickets cierre caja', 'icon' => 'bi-safe2', 'route' => 'config.cash-close-tickets.index', 'active' => ['config.cash-close-tickets.*']],
-                        ['label' => 'Impresoras equipos', 'icon' => 'bi-usb-plug', 'route' => 'config.printers.index', 'active' => ['config.printers.*']],
+                    'route' => 'config.hub.index',
+                    'route_params' => ['tab' => 'tablas-maestras'],
+                    'active' => [
+                        'config.hub.*',
+                        'config.maestras.*',
+                        'config.tickets.*',
+                        'config.cash-close-tickets.*',
+                        'config.printers.*',
                     ],
                 ],
             ],
         ],
     ];
+    if ($isDeliveryOnly) {
+        $menuSections = [
+            [
+                'title' => 'Delivery',
+                'items' => [
+                    [
+                        'label' => 'Panel delivery',
+                        'icon' => 'bi-sign-turn-right',
+                        'route' => 'tienda.delivery.index',
+                        'active' => ['tienda.delivery.*'],
+                    ],
+                ],
+            ],
+        ];
+    }
     $isMenuItemActive = static function (array $item): bool {
         $patterns = [];
         if (isset($item['active']) && is_array($item['active'])) {
@@ -186,20 +223,30 @@
 @endphp
 <body
     class="app-body {{ $isPosRoute ? 'app-body-pos' : '' }} {{ $isRemoteReaderMobile ? 'app-body-remote-mobile' : '' }}"
+    data-pos-theme-scope="1"
+    data-shell-dynamic-enabled="1"
     data-flash-type="{{ $flash['type'] ?? '' }}"
     data-flash-title="{{ $flash['title'] ?? '' }}"
     data-flash-message="{{ $flash['message'] ?? '' }}"
     data-flash-mode="{{ $flash['mode'] ?? 'toast' }}"
-    data-rates-quick-url="{{ route('util.tasas.quick') }}"
-    data-rates-quick-auto-url="{{ route('util.tasas.quick.auto') }}"
-    data-rates-quick-manual-url="{{ route('util.tasas.quick.manual') }}"
+    data-rates-quick-url="{{ $quickRatesUrl }}"
+    data-rates-quick-auto-url="{{ $quickRatesAutoUrl }}"
+    data-rates-quick-manual-url="{{ $quickRatesManualUrl }}"
     data-rates-quick-readonly="{{ $quickRatesReadOnly ? '1' : '0' }}"
-    data-remote-events-url="{{ route('inventario.lector-remoto.desktop.eventos') }}"
+    data-remote-events-url="{{ $remoteEventsUrl }}"
+    data-can-manage-admin-requests="{{ $hasAdminAccess ? '1' : '0' }}"
+    data-admin-request-dashboard-url="{{ $hasAdminAccess ? route('dashboard.pos-admin-requests.index') : '' }}"
+    data-admin-request-approve-template="{{ $hasAdminAccess ? route('dashboard.pos-admin-requests.approve', ['posAdminRequest' => '__id__']) : '' }}"
+    data-admin-request-reject-template="{{ $hasAdminAccess ? route('dashboard.pos-admin-requests.reject', ['posAdminRequest' => '__id__']) : '' }}"
+    data-admin-request-history-url="{{ $hasAdminAccess ? route('dashboard') : '' }}"
 >
     <div class="app-layout">
         <aside class="app-sidebar d-none d-lg-flex flex-column">
             <div class="sidebar-brand">
                 <img class="brand-logo" src="{{ asset('assets/images/logo_bis.png') }}" alt="Logo BIS">
+                <span class="brand-mascot" aria-hidden="true">
+                    <img class="brand-mascot-logo" src="{{ asset('assets/images/icono.png') }}" alt="">
+                </span>
             </div>
 
             <nav class="sidebar-nav flex-grow-1">
@@ -221,18 +268,21 @@
                             $itemRouteParams = isset($item['route_params']) && is_array($item['route_params']) ? $item['route_params'] : [];
                             $isRoute = $itemRoute !== null;
                             $itemUrl = isset($item['url']) && is_string($item['url']) ? $item['url'] : null;
+                            $itemAllowsDynamic = ($itemUrl !== null || $isRoute) && $itemRoute !== 'ventas.panel.index';
+                            $itemVariantClass = $itemRoute === 'ventas.panel.index' ? 'is-pos-sale' : '';
                             $collapseId = 'sidebar-menu-' . $sectionIndex . '-' . $itemIndex;
                             $defaultOpen = isset($item['default_open']) && (bool) $item['default_open'];
                             $isExpanded = $isActive || $defaultOpen;
                         @endphp
                         @if ($hasChildren)
                             <button
-                                class="nav-link-item nav-link-group {{ $isActive ? 'is-active' : '' }}"
+                                class="nav-link-item nav-link-group {{ $isActive ? 'is-active' : '' }} {{ $itemVariantClass }}"
                                 type="button"
                                 data-bs-toggle="collapse"
                                 data-bs-target="#{{ $collapseId }}"
                                 aria-expanded="{{ $isExpanded ? 'true' : 'false' }}"
                                 aria-controls="{{ $collapseId }}"
+                                title="{{ $item['label'] }}"
                             >
                                 <span class="nav-item-main">
                                     <i class="bi {{ $item['icon'] ?? 'bi-circle' }}" aria-hidden="true"></i>
@@ -255,10 +305,13 @@
                                             $childIsActive = $isMenuItemActive($child);
                                             $childUrl = isset($child['url']) && is_string($child['url']) ? $child['url'] : null;
                                             $childIsNavigable = $childUrl !== null || $childIsRoute;
+                                            $childAllowsDynamic = $childIsNavigable && $childRoute !== 'ventas.panel.index';
                                         @endphp
                                         <a
                                             href="{{ $childUrl !== null ? $childUrl : ($childIsRoute ? route($childRoute, $childRouteParams) : '#') }}"
                                             class="nav-submenu-link {{ $childIsActive ? 'is-active' : '' }} {{ $childIsNavigable ? '' : 'is-placeholder' }}"
+                                            data-shell-dynamic-nav="{{ $childAllowsDynamic ? '1' : '0' }}"
+                                            title="{{ $child['label'] }}"
                                             @if (! $childIsNavigable) aria-disabled="true" @endif
                                         >
                                             <span class="nav-item-main">
@@ -275,7 +328,9 @@
                         @else
                             <a
                                 href="{{ $itemUrl !== null ? $itemUrl : ($isRoute ? route($itemRoute, $itemRouteParams) : '#') }}"
-                                class="nav-link-item {{ $isActive ? 'is-active' : '' }} {{ ($itemUrl !== null || $isRoute) ? '' : 'is-placeholder' }}"
+                                class="nav-link-item {{ $isActive ? 'is-active' : '' }} {{ $itemVariantClass }} {{ ($itemUrl !== null || $isRoute) ? '' : 'is-placeholder' }}"
+                                data-shell-dynamic-nav="{{ $itemAllowsDynamic ? '1' : '0' }}"
+                                title="{{ $item['label'] }}"
                                 @if ($itemUrl === null && ! $isRoute) aria-disabled="true" @endif
                             >
                                 <span class="nav-item-main">
@@ -295,21 +350,27 @@
                 <div class="sidebar-avatar">{{ strtoupper(substr((string) $user->name, 0, 1)) }}</div>
                 <div class="sidebar-user-meta">
                     <p class="mb-0 sidebar-user-name">{{ $user->name }}</p>
-                    <p class="mb-0 sidebar-user-role">Administrador</p>
+                    <p class="mb-0 sidebar-user-role">{{ $roleSummary }}</p>
                 </div>
             </div>
             <div class="sidebar-actions mt-3">
-                <a
-                    href="{{ route('config.maestras.index') }}"
-                    class="btn btn-config-icon {{ request()->routeIs('config.maestras.*') ? 'is-active' : '' }}"
-                    title="Configuracion"
-                    aria-label="Configuracion"
-                >
-                    <i class="bi bi-gear"></i>
-                </a>
-                <form method="post" action="{{ route('logout') }}" class="js-confirm-logout flex-grow-1">
+                @if ($hasAdminAccess)
+                    <a
+                        href="{{ route('config.maestras.index') }}"
+                        class="btn btn-config-icon {{ request()->routeIs('config.maestras.*') ? 'is-active' : '' }}"
+                        data-shell-dynamic-nav="1"
+                        title="Ajustes"
+                        aria-label="Ajustes"
+                    >
+                        <i class="bi bi-gear"></i>
+                    </a>
+                @endif
+                <form method="post" action="{{ $logoutAction }}" class="js-confirm-logout flex-grow-1">
                     @csrf
-                    <button class="btn btn-logout w-100" type="submit">Cerrar sesion</button>
+                    <button class="btn btn-logout w-100" type="submit" title="Cerrar sesion" aria-label="Cerrar sesion">
+                        <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                        <span>Cerrar sesion</span>
+                    </button>
                 </form>
             </div>
         </aside>
@@ -328,56 +389,175 @@
                             <path d="M4 7H20M4 12H20M4 17H20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                         </svg>
                     </button>
-                    <div class="header-search d-none d-md-flex">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.7"/>
-                            <path d="M20 20L16.65 16.65" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-                        </svg>
-                        <input type="text" placeholder="Buscar documento, cliente o producto..." readonly>
-                    </div>
+                    @if (! $isPosRoute)
+                        <button
+                            class="btn header-icon-btn header-sidebar-toggle-btn d-none d-lg-inline-flex js-app-toggle-sidebar-compact"
+                            type="button"
+                            title="Recoger menu"
+                            aria-label="Recoger menu"
+                            aria-pressed="false"
+                        >
+                            <i class="bi bi-layout-sidebar-inset" aria-hidden="true"></i>
+                        </button>
+                    @endif
                 </div>
 
                 <div class="app-header-actions d-flex align-items-center gap-2 gap-md-3">
                     <button
-                        class="btn header-icon-btn js-quick-rates-open"
+                        class="btn header-icon-btn js-app-hard-refresh"
                         type="button"
-                        data-bs-toggle="modal"
-                        data-bs-target="#quickRatesModal"
-                        title="Tasas de cambio"
-                        aria-label="Tasas de cambio"
+                        title="Recargar la pagina"
+                        aria-label="Recargar la pagina"
                     >
-                        <i class="bi bi-currency-exchange" aria-hidden="true"></i>
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
                     </button>
 
-                    <button class="btn header-icon-btn d-none d-sm-inline-flex" type="button">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                            <path d="M15 17H20L18.6 15.6V11.5C18.6 8.68 16.56 6.3 13.8 5.78V5.1C13.8 4.05 12.95 3.2 11.9 3.2C10.85 3.2 10 4.05 10 5.1V5.78C7.24 6.3 5.2 8.68 5.2 11.5V15.6L3.8 17H8.8M15 17V18.2C15 19.97 13.57 21.4 11.8 21.4C10.03 21.4 8.6 19.97 8.6 18.2V17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                        </svg>
-                    </button>
+                    @if (! $isPosRoute)
+                        <button
+                            class="btn header-icon-btn header-dark-toggle-btn js-app-toggle-dark-mode"
+                            type="button"
+                            title="Modo oscuro"
+                            aria-label="Modo oscuro"
+                            aria-pressed="false"
+                        >
+                            <i class="bi bi-moon-stars-fill" aria-hidden="true"></i>
+                        </button>
+                        <button
+                            class="btn header-icon-btn header-fullscreen-toggle-btn js-app-toggle-fullscreen"
+                            type="button"
+                            title="Pantalla completa"
+                            aria-label="Pantalla completa"
+                            aria-pressed="false"
+                        >
+                            <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                        </button>
+                        <button
+                            class="btn header-icon-btn header-app-kb-toggle-btn js-app-toggle-app-keyboard"
+                            type="button"
+                            title="Teclado app"
+                            aria-label="Teclado app"
+                            aria-pressed="false"
+                        >
+                            <i class="bi bi-keyboard-fill" aria-hidden="true"></i>
+                        </button>
+                    @endif
 
-                    @if ($headerEquipoNombre !== null)
-                        <span class="ventas-pos-draft-pill header-device-pill" title="{{ $headerEquipoNombre }}">
-                            <i class="bi bi-pc-display" aria-hidden="true"></i>
-                            <span class="header-device-pill-text">{{ $headerEquipoNombre }}</span>
+                    @if ($showQuickRates)
+                        <button
+                            class="btn header-icon-btn js-quick-rates-open"
+                            type="button"
+                            data-bs-toggle="modal"
+                            data-bs-target="#quickRatesModal"
+                            title="Tasas de cambio"
+                            aria-label="Tasas de cambio"
+                        >
+                            <i class="bi bi-currency-exchange" aria-hidden="true"></i>
+                        </button>
+                    @endif
+
+                    @if ($remoteEventsUrl !== '')
+                        <span
+                            class="header-icon-btn header-remote-reader-indicator js-header-remote-reader-indicator is-disconnected"
+                            role="status"
+                            aria-live="polite"
+                            aria-label="Lector remoto desconectado"
+                            title="Lector remoto desconectado"
+                        >
+                            <i class="bi bi-upc-scan" aria-hidden="true"></i>
+                            <span class="header-remote-reader-dot" aria-hidden="true"></span>
                         </span>
                     @endif
 
-                    <div class="header-user-chip">
-                        <div class="header-user-avatar">{{ strtoupper(substr((string) $user->name, 0, 1)) }}</div>
-                        <div>
-                            <p class="mb-0 chip-name">{{ $user->name }}</p>
-                            <p class="mb-0 chip-role">Sesion activa</p>
+                    @if ($hasAdminAccess)
+                        <button
+                            class="btn header-icon-btn d-inline-flex header-admin-requests-btn js-pos-admin-requests-bell"
+                            type="button"
+                            data-bs-toggle="modal"
+                            data-bs-target="#posAdminRequestsModal"
+                            title="Solicitudes de permisos POS"
+                            aria-label="Solicitudes de permisos POS"
+                        >
+                            <i class="bi bi-bell-fill" aria-hidden="true"></i>
+                            <span class="ventas-pos-admin-requests-badge js-pos-admin-requests-badge" hidden>0</span>
+                        </button>
+                    @endif
+
+                    @if ($headerEquipoNombre !== null)
+                        <div class="header-device-menu js-header-device-menu">
+                            <button
+                                type="button"
+                                class="btn header-device-trigger js-header-device-trigger"
+                                title="Ver equipo registrado"
+                                aria-label="Ver equipo registrado"
+                                aria-expanded="false"
+                            >
+                                <i class="bi bi-pc-display" aria-hidden="true"></i>
+                            </button>
+                            <div class="header-device-popover js-header-device-popover" role="tooltip" hidden>
+                                <p class="mb-0 chip-name">{{ $headerEquipoNombre }}</p>
+                            </div>
+                        </div>
+                    @endif
+
+                    <div class="header-user-menu js-header-user-menu">
+                        <button
+                            type="button"
+                            class="btn header-user-trigger js-header-user-trigger"
+                            title="Ver datos del usuario"
+                            aria-label="Ver datos del usuario"
+                            aria-expanded="false"
+                        >
+                            <span class="header-user-avatar">{{ strtoupper(substr((string) $user->name, 0, 1)) }}</span>
+                        </button>
+                        <div class="header-user-popover js-header-user-popover" role="tooltip" hidden>
+                            <p class="mb-1 chip-name">{{ $user->name }}</p>
+                            <p class="mb-0 chip-role">{{ $roleSummary }}</p>
                         </div>
                     </div>
                 </div>
             </header>
 
             <main class="app-content">
-                @yield('content')
+                <div class="app-shell-page js-app-shell-page">
+                    @yield('content')
+                </div>
             </main>
         </div>
     </div>
 
+    @if (! $isPosRoute)
+    <div class="ventas-pos-virtual-keyboard app-shell-virtual-keyboard js-app-shell-virtual-keyboard" hidden>
+        <div class="ventas-pos-virtual-keyboard-head js-app-shell-vk-drag-handle">
+            <div class="ventas-pos-virtual-keyboard-title">
+                <span class="ventas-pos-vk-drag-icon" aria-hidden="true"><i class="bi bi-grip-horizontal"></i></span>
+                <div>
+                    <strong>Teclado app</strong>
+                    <small class="js-app-shell-vk-status">Arrastra y ajusta el tamano</small>
+                </div>
+            </div>
+            <div class="ventas-pos-virtual-keyboard-actions">
+                <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn ventas-pos-vk-expand-btn js-app-shell-vk-expand" title="Expandir teclado" aria-label="Expandir teclado">
+                    <i class="bi bi-arrows-angle-expand"></i>
+                </button>
+                <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn js-app-shell-vk-size-down" title="Reducir teclado" aria-label="Reducir teclado">
+                    <i class="bi bi-dash-lg"></i>
+                </button>
+                <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn js-app-shell-vk-size-up" title="Ampliar teclado" aria-label="Ampliar teclado">
+                    <i class="bi bi-plus-lg"></i>
+                </button>
+                <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn js-app-shell-vk-reset" title="Restablecer teclado" aria-label="Restablecer teclado">
+                    <i class="bi bi-arrow-counterclockwise"></i>
+                </button>
+                <button type="button" class="btn btn-icon-only js-app-shell-vk-hide ventas-pos-vk-hide-btn" title="Ocultar teclado" aria-label="Ocultar teclado">
+                    <i class="bi bi-chevron-down"></i>
+                </button>
+            </div>
+        </div>
+        <div class="ventas-pos-virtual-keyboard-body js-app-shell-vk-body"></div>
+    </div>
+    @endif
+
+    @if ($showQuickRates)
     <div class="modal fade" id="quickRatesModal" tabindex="-1" aria-labelledby="quickRatesModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-fullscreen-md-down">
             <div class="modal-content quick-rates-modal">
@@ -395,16 +575,14 @@
                         >
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
                         </button>
-                        @if (! $quickRatesReadOnly)
-                            <button
-                                type="button"
-                                class="btn page-btn-soft btn-icon-only quick-rates-header-btn js-quick-rates-auto-all"
-                                title="Actualizar automatico"
-                                aria-label="Actualizar automatico"
-                            >
-                                <i class="bi bi-magic" aria-hidden="true"></i>
-                            </button>
-                        @endif
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only quick-rates-header-btn js-quick-rates-auto-all"
+                            title="Actualizar automatico"
+                            aria-label="Actualizar automatico"
+                        >
+                            <i class="bi bi-magic" aria-hidden="true"></i>
+                        </button>
                         <button type="button" class="btn-close quick-rates-close-btn" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                     </div>
                 </div>
@@ -419,6 +597,89 @@
             </div>
         </div>
     </div>
+    @endif
+
+    @if ($hasAdminAccess)
+    <div class="modal fade" id="posAdminRequestsModal" tabindex="-1" aria-labelledby="posAdminRequestsModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
+            <div class="modal-content ventas-pos-admin-requests-modal">
+                <div class="modal-header">
+                    <div class="d-flex flex-column gap-1 ventas-pos-admin-requests-header-copy">
+                        <h2 class="modal-title fs-5" id="posAdminRequestsModalLabel">Solicitudes de permisos POS</h2>
+                        <span class="small text-muted js-pos-admin-requests-updated-at">Sin actualizaciones recientes.</span>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 ventas-pos-admin-requests-header-actions">
+                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-admin-requests-enable-browser" title="Activar notificaciones del navegador" aria-label="Activar notificaciones del navegador">
+                            <i class="bi bi-bell"></i>
+                        </button>
+                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-admin-requests-refresh" title="Actualizar solicitudes" aria-label="Actualizar solicitudes">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                    </div>
+                </div>
+                <div class="modal-body">
+                    <div class="ventas-pos-admin-requests-list js-pos-admin-requests-list">
+                        <div class="ventas-pos-empty">No hay solicitudes pendientes por ahora.</div>
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-start">
+                    <a
+                        href="{{ route('dashboard') }}"
+                        class="btn page-btn-soft js-pos-admin-requests-history"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        Ver historial completo
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="posAdminRequestApproveModal" tabindex="-1" aria-labelledby="posAdminRequestApproveModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content ventas-pos-admin-approve-modal">
+                <form>
+                    <div class="modal-header">
+                        <h2 class="modal-title fs-6" id="posAdminRequestApproveModalLabel">Aprobar solicitud</h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="mb-2 text-muted js-pos-admin-approve-context">Confirma tu clave para aprobar esta solicitud.</p>
+                        <label for="global_admin_requests_approve_password" class="form-label">Clave admin</label>
+                        <div class="input-group">
+                            <input
+                                id="global_admin_requests_approve_password"
+                                type="password"
+                                class="form-control js-pos-admin-approve-password"
+                                autocomplete="off"
+                                placeholder="Ingresa tu clave"
+                                maxlength="120"
+                            >
+                            <button
+                                type="button"
+                                class="btn page-btn-soft btn-icon-only js-pos-admin-approve-toggle"
+                                title="Mostrar u ocultar clave"
+                                aria-label="Mostrar u ocultar clave"
+                                aria-pressed="false"
+                            >
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="button" class="btn page-btn-primary js-pos-admin-approve-confirm">
+                            <i class="bi bi-check-circle-fill me-1"></i>
+                            Aprobar
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    @endif
 
     <div class="offcanvas offcanvas-start app-sidebar-offcanvas" tabindex="-1" id="mobileSidebar" aria-labelledby="mobileSidebarLabel">
         <div class="offcanvas-header">
@@ -447,13 +708,15 @@
                             $itemRouteParams = isset($item['route_params']) && is_array($item['route_params']) ? $item['route_params'] : [];
                             $isRoute = $itemRoute !== null;
                             $itemUrl = isset($item['url']) && is_string($item['url']) ? $item['url'] : null;
+                            $itemAllowsDynamic = ($itemUrl !== null || $isRoute) && $itemRoute !== 'ventas.panel.index';
+                            $itemVariantClass = $itemRoute === 'ventas.panel.index' ? 'is-pos-sale' : '';
                             $collapseId = 'mobile-sidebar-menu-' . $sectionIndex . '-' . $itemIndex;
                             $defaultOpen = isset($item['default_open']) && (bool) $item['default_open'];
                             $isExpanded = $isActive || $defaultOpen;
                         @endphp
                         @if ($hasChildren)
                             <button
-                                class="nav-link-item nav-link-group {{ $isActive ? 'is-active' : '' }}"
+                                class="nav-link-item nav-link-group {{ $isActive ? 'is-active' : '' }} {{ $itemVariantClass }}"
                                 type="button"
                                 data-bs-toggle="collapse"
                                 data-bs-target="#{{ $collapseId }}"
@@ -481,10 +744,12 @@
                                             $childIsActive = $isMenuItemActive($child);
                                             $childUrl = isset($child['url']) && is_string($child['url']) ? $child['url'] : null;
                                             $childIsNavigable = $childUrl !== null || $childIsRoute;
+                                            $childAllowsDynamic = $childIsNavigable && $childRoute !== 'ventas.panel.index';
                                         @endphp
                                         <a
                                             href="{{ $childUrl !== null ? $childUrl : ($childIsRoute ? route($childRoute, $childRouteParams) : '#') }}"
                                             class="nav-submenu-link {{ $childIsActive ? 'is-active' : '' }} {{ $childIsNavigable ? '' : 'is-placeholder' }}"
+                                            data-shell-dynamic-nav="{{ $childAllowsDynamic ? '1' : '0' }}"
                                             @if (! $childIsNavigable) aria-disabled="true" @endif
                                         >
                                             <span class="nav-item-main">
@@ -501,7 +766,8 @@
                         @else
                             <a
                                 href="{{ $itemUrl !== null ? $itemUrl : ($isRoute ? route($itemRoute, $itemRouteParams) : '#') }}"
-                                class="nav-link-item {{ $isActive ? 'is-active' : '' }} {{ ($itemUrl !== null || $isRoute) ? '' : 'is-placeholder' }}"
+                                class="nav-link-item {{ $isActive ? 'is-active' : '' }} {{ $itemVariantClass }} {{ ($itemUrl !== null || $isRoute) ? '' : 'is-placeholder' }}"
+                                data-shell-dynamic-nav="{{ $itemAllowsDynamic ? '1' : '0' }}"
                                 @if ($itemUrl === null && ! $isRoute) aria-disabled="true" @endif
                             >
                                 <span class="nav-item-main">
@@ -518,15 +784,18 @@
             </nav>
 
             <div class="mobile-sidebar-actions px-3 pb-3">
-                <a
-                    href="{{ route('config.maestras.index') }}"
-                    class="btn btn-config-icon {{ request()->routeIs('config.maestras.*') ? 'is-active' : '' }}"
-                    title="Configuracion"
-                    aria-label="Configuracion"
-                >
-                    <i class="bi bi-gear"></i>
-                </a>
-                <form method="post" action="{{ route('logout') }}" class="js-confirm-logout flex-grow-1">
+                @if ($hasAdminAccess)
+                    <a
+                        href="{{ route('config.maestras.index') }}"
+                        class="btn btn-config-icon {{ request()->routeIs('config.maestras.*') ? 'is-active' : '' }}"
+                        data-shell-dynamic-nav="1"
+                        title="Ajustes"
+                        aria-label="Ajustes"
+                    >
+                        <i class="bi bi-gear"></i>
+                    </a>
+                @endif
+                <form method="post" action="{{ $logoutAction }}" class="js-confirm-logout flex-grow-1">
                     @csrf
                     <button class="btn btn-logout w-100" type="submit">Cerrar sesion</button>
                 </form>
@@ -536,6 +805,5 @@
 
     @stack('page-scripts')
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
 </body>
 </html>

@@ -1,15 +1,21 @@
-const root = document.getElementById('ventas-cierre-z-app');
+﻿const initVentasCierreZModule = (scope = document) => {
+    const root = scope.querySelector('#ventas-cierre-z-app');
 
-if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
+    if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
     root.dataset.cierreZBooted = '1';
 
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'ventas-cierre-z-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const canUsePos = String(root.dataset.canUsePos || '0') === '1';
+    const isEmbedded = root.dataset.isEmbed === '1' && window.parent !== window;
     if (!canUsePos) {
         root.dataset.cierreZReady = '0';
     } else {
         const ui = {
             refresh: root.querySelector('.js-vcz-refresh'),
+            fullscreen: root.querySelector('.js-vcz-fullscreen'),
             exportCsv: root.querySelector('.js-vcz-export'),
             sucursal: root.querySelector('.js-vcz-filter-sucursal'),
             equipo: root.querySelector('.js-vcz-filter-equipo'),
@@ -23,6 +29,7 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
             summaryDiff: root.querySelector('.js-vcz-summary-diff'),
             tableBody: root.querySelector('.js-vcz-table-body'),
             mobileList: root.querySelector('.js-vcz-mobile-list'),
+            pagination: root.querySelector('.js-vcz-pagination'),
             pagePrev: root.querySelector('.js-vcz-page-prev'),
             pageNext: root.querySelector('.js-vcz-page-next'),
             pageLabel: root.querySelector('.js-vcz-page-label'),
@@ -74,6 +81,46 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
             },
             pagination: { page: 1, per_page: 50, total: 0, last_page: 1 },
             searchTimer: null,
+            fullscreen: false,
+        };
+
+        const syncFullscreenButton = () => {
+            if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+            const icon = ui.fullscreen.querySelector('i');
+            ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+            ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+            ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+            ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+            if (icon instanceof HTMLElement) {
+                icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+            }
+        };
+
+        const syncLocalFullscreen = () => {
+            document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+            document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+            root.classList.toggle('is-view-fullscreen', state.fullscreen);
+        };
+
+        const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+            state.fullscreen = Boolean(active);
+            syncFullscreenButton();
+            if (applyLocal) {
+                syncLocalFullscreen();
+            }
+        };
+
+        const requestParentFullscreenState = (active) => {
+            if (!isEmbedded) return false;
+            try {
+                window.parent.postMessage({
+                    type: frameShellFullscreenMessageType,
+                    active: Boolean(active),
+                }, window.location.origin);
+                return true;
+            } catch {
+                return false;
+            }
         };
 
         const escapeHtml = (value) => String(value ?? '')
@@ -82,6 +129,19 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
             .replaceAll('>', '&gt;')
             .replaceAll('"', '&quot;')
             .replaceAll("'", '&#039;');
+        const buildActionButton = ({ action, id, title, icon, tone, disabled = false }) => `
+            <button
+                type="button"
+                class="btn btn-sm master-action-btn master-action-btn-${escapeHtml(tone)}"
+                data-vcz-action="${escapeHtml(action)}"
+                data-id="${Number(id) || 0}"
+                title="${escapeHtml(title)}"
+                aria-label="${escapeHtml(title)}"
+                ${disabled ? 'disabled' : ''}
+            >
+                <i class="bi ${escapeHtml(icon)}" aria-hidden="true"></i>
+            </button>
+        `;
 
         const notify = (type, message) => {
             const text = String(message || '').trim();
@@ -228,6 +288,34 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
         const renderPagination = () => {
             const page = Number.parseInt(String(state.pagination.page || 1), 10) || 1;
             const lastPage = Number.parseInt(String(state.pagination.last_page || 1), 10) || 1;
+            if (ui.pagination instanceof HTMLElement) {
+                if (lastPage <= 1) {
+                    ui.pagination.innerHTML = '';
+                    return;
+                }
+                const start = Math.max(1, page - 2);
+                const end = Math.min(lastPage, page + 2);
+                const pages = [];
+                for (let index = start; index <= end; index += 1) {
+                    pages.push(`
+                        <button type="button" class="master-page-btn ${index === page ? 'is-active' : ''}" data-page="${index}" ${index === page ? 'aria-current="page"' : ''}>
+                            ${index}
+                        </button>
+                    `);
+                }
+
+                ui.pagination.innerHTML = `
+                    <button type="button" class="master-page-btn js-vcz-page-prev" data-page="${Math.max(1, page - 1)}" ${state.loading || page <= 1 ? 'disabled' : ''} title="Pagina anterior" aria-label="Pagina anterior">
+                        <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                    </button>
+                    ${pages.join('')}
+                    <button type="button" class="master-page-btn js-vcz-page-next" data-page="${Math.min(lastPage, page + 1)}" ${state.loading || page >= lastPage ? 'disabled' : ''} title="Pagina siguiente" aria-label="Pagina siguiente">
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <span class="master-page-info js-vcz-page-label">Pagina ${page} de ${lastPage}</span>
+                `;
+                return;
+            }
             if (ui.pageLabel) ui.pageLabel.textContent = `Pagina ${page} de ${lastPage}`;
         };
 
@@ -237,7 +325,7 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
                 ui.tableBody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-4">${text}</td></tr>`;
             }
             if (ui.mobileList) {
-                ui.mobileList.innerHTML = `<div class="ventas-cierre-z-empty">${text}</div>`;
+                ui.mobileList.innerHTML = `<div class="products-mobile-empty ventas-cierre-z-empty">${text}</div>`;
             }
         };
 
@@ -274,20 +362,12 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
                             <td>${escapeHtml(row.cerrada_en_label || row.abierta_en_label || '-')}</td>
                             <td>VES ${escapeHtml(row.neto_operacion_ves_label || '0,00')}</td>
                             <td class="${diffClass}">VES ${escapeHtml(row.diferencia_total_ves_label || '0,00')}</td>
-                            <td class="text-end">
+                            <td class="text-end master-actions-col">
                                 <div class="ventas-cierre-z-actions">
-                                    <button type="button" class="btn page-btn-soft btn-sm" data-vcz-action="view" data-id="${Number(row.id) || 0}">
-                                        <i class="bi bi-eye me-1"></i>Ver
-                                    </button>
-                                    <button type="button" class="btn page-btn-soft btn-sm" data-vcz-action="reprint" data-id="${Number(row.id) || 0}" ${canReprint ? '' : 'disabled'}>
-                                        <i class="bi bi-printer me-1"></i>Reimprimir
-                                    </button>
-                                    <button type="button" class="btn page-btn-soft btn-sm" data-vcz-action="pdf" data-id="${Number(row.id) || 0}" ${canReport ? '' : 'disabled'}>
-                                        <i class="bi bi-filetype-pdf me-1"></i>PDF
-                                    </button>
-                                    <button type="button" class="btn page-btn-soft btn-sm" data-vcz-action="excel" data-id="${Number(row.id) || 0}" ${canReport ? '' : 'disabled'}>
-                                        <i class="bi bi-file-earmark-spreadsheet me-1"></i>Excel
-                                    </button>
+                                    ${buildActionButton({ action: 'view', id: row.id, title: 'Ver detalle', icon: 'bi-eye', tone: 'edit' })}
+                                    ${buildActionButton({ action: 'reprint', id: row.id, title: 'Reimprimir', icon: 'bi-printer', tone: 'print', disabled: !canReprint })}
+                                    ${buildActionButton({ action: 'pdf', id: row.id, title: 'Reporte PDF', icon: 'bi-filetype-pdf', tone: 'pdf', disabled: !canReport })}
+                                    ${buildActionButton({ action: 'excel', id: row.id, title: 'Reporte Excel', icon: 'bi-file-earmark-spreadsheet', tone: 'excel', disabled: !canReport })}
                                 </div>
                             </td>
                         </tr>
@@ -301,7 +381,7 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
                     const canReprint = Boolean(row.can_reprint);
                     const canReport = Boolean(row.can_report);
                     return `
-                        <article class="ventas-cierre-z-mobile-card">
+                        <article class="products-mobile-card ventas-cierre-z-mobile-card">
                             <header class="ventas-cierre-z-mobile-head">
                                 <strong>${escapeHtml(row.z_codigo || '-')}</strong>
                                 <span class="ventas-cierre-z-state ${stateClass}">${escapeHtml(row.estado_label || '-')}</span>
@@ -311,18 +391,10 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
                             <div class="ventas-cierre-z-mobile-meta">${escapeHtml(row.cerrada_en_label || row.abierta_en_label || '-')}</div>
                             <div class="ventas-cierre-z-mobile-meta">Neto: VES ${escapeHtml(row.neto_operacion_ves_label || '0,00')} | Dif: VES ${escapeHtml(row.diferencia_total_ves_label || '0,00')}</div>
                             <footer class="ventas-cierre-z-mobile-actions">
-                                <button type="button" class="btn page-btn-soft btn-icon-only" data-vcz-action="view" data-id="${Number(row.id) || 0}" title="Ver detalle" aria-label="Ver detalle">
-                                    <i class="bi bi-eye"></i>
-                                </button>
-                                <button type="button" class="btn page-btn-soft btn-icon-only" data-vcz-action="reprint" data-id="${Number(row.id) || 0}" ${canReprint ? '' : 'disabled'} title="Reimprimir" aria-label="Reimprimir">
-                                    <i class="bi bi-printer"></i>
-                                </button>
-                                <button type="button" class="btn page-btn-soft btn-icon-only" data-vcz-action="pdf" data-id="${Number(row.id) || 0}" ${canReport ? '' : 'disabled'} title="Reporte PDF" aria-label="Reporte PDF">
-                                    <i class="bi bi-filetype-pdf"></i>
-                                </button>
-                                <button type="button" class="btn page-btn-soft btn-icon-only" data-vcz-action="excel" data-id="${Number(row.id) || 0}" ${canReport ? '' : 'disabled'} title="Reporte Excel" aria-label="Reporte Excel">
-                                    <i class="bi bi-file-earmark-spreadsheet"></i>
-                                </button>
+                                ${buildActionButton({ action: 'view', id: row.id, title: 'Ver detalle', icon: 'bi-eye', tone: 'edit' })}
+                                ${buildActionButton({ action: 'reprint', id: row.id, title: 'Reimprimir', icon: 'bi-printer', tone: 'print', disabled: !canReprint })}
+                                ${buildActionButton({ action: 'pdf', id: row.id, title: 'Reporte PDF', icon: 'bi-filetype-pdf', tone: 'pdf', disabled: !canReport })}
+                                ${buildActionButton({ action: 'excel', id: row.id, title: 'Reporte Excel', icon: 'bi-file-earmark-spreadsheet', tone: 'excel', disabled: !canReport })}
                             </footer>
                         </article>
                     `;
@@ -415,6 +487,7 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
                 notify('error', error instanceof Error ? error.message : 'No se pudo cargar el historial de cierre Z.');
             } finally {
                 setLoading(false);
+                renderPagination();
             }
         };
 
@@ -632,6 +705,16 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
         if (ui.refresh instanceof HTMLButtonElement) {
             ui.refresh.addEventListener('click', () => loadList(1));
         }
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
         if (ui.exportCsv instanceof HTMLButtonElement) {
             ui.exportCsv.addEventListener('click', () => exportCsv());
         }
@@ -679,16 +762,13 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
                 state.searchTimer = window.setTimeout(() => loadList(1), 350);
             });
         }
-        if (ui.pagePrev instanceof HTMLButtonElement) {
-            ui.pagePrev.addEventListener('click', () => {
-                if (state.loading || state.pagination.page <= 1) return;
-                loadList(state.pagination.page - 1);
-            });
-        }
-        if (ui.pageNext instanceof HTMLButtonElement) {
-            ui.pageNext.addEventListener('click', () => {
-                if (state.loading || state.pagination.page >= state.pagination.last_page) return;
-                loadList(state.pagination.page + 1);
+        if (ui.pagination instanceof HTMLElement) {
+            ui.pagination.addEventListener('click', (event) => {
+                const button = event.target instanceof Element ? event.target.closest('[data-page]') : null;
+                if (!(button instanceof HTMLElement) || state.loading) return;
+                const page = Number.parseInt(String(button.dataset.page || '0'), 10) || 0;
+                if (page <= 0 || page === state.pagination.page || page > state.pagination.last_page) return;
+                loadList(page);
             });
         }
 
@@ -696,6 +776,7 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
             try {
                 setLoading(true);
                 await loadOptions('', false);
+                syncFullscreenButton();
                 await loadList(1);
                 root.dataset.cierreZReady = '1';
             } catch (error) {
@@ -707,6 +788,32 @@ if (root && String(root.dataset.cierreZBooted || '0') !== '1') {
             }
         };
 
+        window.addEventListener('message', (event) => {
+            if (!isEmbedded || event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (isEmbedded) {
+                if (state.fullscreen) {
+                    void requestParentFullscreenState(false);
+                }
+                return;
+            }
+            if (!state.fullscreen) return;
+            setFullscreenState(false, { applyLocal: true });
+        });
+
         bootstrap();
     }
 }
+
+};
+
+initVentasCierreZModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initVentasCierreZModule(scope);
+});

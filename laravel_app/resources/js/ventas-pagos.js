@@ -1,9 +1,14 @@
-const root = document.getElementById('ventas-cobros-app');
+﻿const initVentasPagosModule = (scope = document) => {
+    const root = scope.querySelector('#ventas-cobros-app');
 
-if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
+    if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
     root.dataset.cobrosPagosBooted = '1';
 
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'ventas-cobros-local-fullscreen-open';
     const canUsePos = String(root.dataset.canUsePos || '0') === '1';
+    const isEmbedded = root.dataset.isEmbed === '1' && window.parent !== window;
     if (!canUsePos) {
         root.dataset.cobrosPagosReady = '0';
     } else {
@@ -11,6 +16,7 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
             tabs: Array.from(root.querySelectorAll('.js-vcp-tab')),
             panels: Array.from(root.querySelectorAll('.js-vcp-panel')),
             refresh: root.querySelector('.js-vcp-refresh'),
+            fullscreen: root.querySelector('.js-vcp-fullscreen'),
             export: root.querySelector('.js-vcp-export'),
             filterSucursal: root.querySelector('.js-vcp-filter-sucursal'),
             filterEquipo: root.querySelector('.js-vcp-filter-equipo'),
@@ -26,11 +32,13 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
             typeWrap: root.querySelector('.js-vcp-type-wrap'),
             stateWrap: root.querySelector('.js-vcp-state-wrap'),
             summaryCount: root.querySelector('.js-vcp-summary-count'),
+            summaryMainBody: root.querySelector('.js-vcp-summary-main-body'),
             summaryMainLabel: root.querySelector('.js-vcp-summary-main-label'),
             paymentsBody: root.querySelector('.js-vcp-payments-body'),
             creditsBody: root.querySelector('.js-vcp-credits-body'),
             paymentsMobile: root.querySelector('.js-vcp-payments-mobile'),
             creditsMobile: root.querySelector('.js-vcp-credits-mobile'),
+            pagination: root.querySelector('.js-vcp-pagination'),
             pagePrev: root.querySelector('.js-vcp-page-prev'),
             pageNext: root.querySelector('.js-vcp-page-next'),
             pageLabel: root.querySelector('.js-vcp-page-label'),
@@ -82,6 +90,46 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                 pagos: { page: 1, per_page: 50, total: 0, last_page: 1 },
                 abonos: { page: 1, per_page: 50, total: 0, last_page: 1 },
             },
+            fullscreen: false,
+        };
+
+        const syncFullscreenButton = () => {
+            if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+            const icon = ui.fullscreen.querySelector('i');
+            ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+            ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+            ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+            ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+            if (icon instanceof HTMLElement) {
+                icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+            }
+        };
+
+        const syncLocalFullscreen = () => {
+            document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+            document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+            root.classList.toggle('is-view-fullscreen', state.fullscreen);
+        };
+
+        const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+            state.fullscreen = Boolean(active);
+            syncFullscreenButton();
+            if (applyLocal) {
+                syncLocalFullscreen();
+            }
+        };
+
+        const requestParentFullscreenState = (active) => {
+            if (!isEmbedded) return false;
+            try {
+                window.parent.postMessage({
+                    type: frameShellFullscreenMessageType,
+                    active: Boolean(active),
+                }, window.location.origin);
+                return true;
+            } catch {
+                return false;
+            }
         };
 
         const escapeHtml = (value) => String(value ?? '')
@@ -90,6 +138,18 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
             .replaceAll('>', '&gt;')
             .replaceAll('"', '&quot;')
             .replaceAll("'", '&#039;');
+        const buildViewActionButton = (tab, id) => `
+            <button
+                type="button"
+                class="btn btn-sm master-action-btn master-action-btn-edit js-vcp-detail"
+                data-tab="${escapeHtml(tab)}"
+                data-id="${Number(id) || 0}"
+                title="Ver detalle"
+                aria-label="Ver detalle"
+            >
+                <i class="bi bi-eye" aria-hidden="true"></i>
+            </button>
+        `;
 
         const notify = (type, message) => {
             const text = String(message || '').trim();
@@ -216,6 +276,14 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                     mainLabel = 'Sin cobros/cambios en el rango';
                 }
             }
+            if (ui.summaryMainBody instanceof HTMLElement) {
+                ui.summaryMainBody.innerHTML = `
+                    <small>Totales</small>
+                    <strong class="js-vcp-summary-main-label ventas-cobros-summary-main-label" title="${escapeHtml(mainLabel)}">${escapeHtml(mainLabel)}</strong>
+                `;
+                ui.summaryMainLabel = ui.summaryMainBody.querySelector('.js-vcp-summary-main-label');
+                return;
+            }
             if (ui.summaryMainLabel) ui.summaryMainLabel.textContent = mainLabel;
         };
 
@@ -223,6 +291,34 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
             const meta = state.pagination[state.activeTab] || { page: 1, last_page: 1 };
             const page = Number.parseInt(String(meta.page || 1), 10) || 1;
             const lastPage = Number.parseInt(String(meta.last_page || 1), 10) || 1;
+            if (ui.pagination instanceof HTMLElement) {
+                if (lastPage <= 1) {
+                    ui.pagination.innerHTML = '';
+                    return;
+                }
+                const start = Math.max(1, page - 2);
+                const end = Math.min(lastPage, page + 2);
+                const pages = [];
+                for (let index = start; index <= end; index += 1) {
+                    pages.push(`
+                        <button type="button" class="master-page-btn ${index === page ? 'is-active' : ''}" data-page="${index}" ${index === page ? 'aria-current="page"' : ''}>
+                            ${index}
+                        </button>
+                    `);
+                }
+
+                ui.pagination.innerHTML = `
+                    <button type="button" class="master-page-btn js-vcp-page-prev" data-page="${Math.max(1, page - 1)}" ${page <= 1 || state.loading ? 'disabled' : ''} title="Pagina anterior" aria-label="Pagina anterior">
+                        <i class="bi bi-chevron-left" aria-hidden="true"></i>
+                    </button>
+                    ${pages.join('')}
+                    <button type="button" class="master-page-btn js-vcp-page-next" data-page="${Math.min(lastPage, page + 1)}" ${page >= lastPage || state.loading ? 'disabled' : ''} title="Pagina siguiente" aria-label="Pagina siguiente">
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                    </button>
+                    <span class="master-page-info js-vcp-page-label">Pagina ${page} de ${lastPage}</span>
+                `;
+                return;
+            }
             if (ui.pageLabel) ui.pageLabel.textContent = `Pagina ${page} de ${lastPage}`;
             if (ui.pagePrev instanceof HTMLButtonElement) ui.pagePrev.disabled = page <= 1 || state.loading;
             if (ui.pageNext instanceof HTMLButtonElement) ui.pageNext.disabled = page >= lastPage || state.loading;
@@ -232,10 +328,10 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
             const text = escapeHtml(message);
             if (tab === 'abonos') {
                 if (ui.creditsBody) ui.creditsBody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-4">${text}</td></tr>`;
-                if (ui.creditsMobile) ui.creditsMobile.innerHTML = `<div class="ventas-cobros-empty">${text}</div>`;
+                if (ui.creditsMobile) ui.creditsMobile.innerHTML = `<div class="products-mobile-empty ventas-cobros-empty">${text}</div>`;
             } else {
                 if (ui.paymentsBody) ui.paymentsBody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-4">${text}</td></tr>`;
-                if (ui.paymentsMobile) ui.paymentsMobile.innerHTML = `<div class="ventas-cobros-empty">${text}</div>`;
+                if (ui.paymentsMobile) ui.paymentsMobile.innerHTML = `<div class="products-mobile-empty ventas-cobros-empty">${text}</div>`;
             }
         };
 
@@ -258,28 +354,20 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                             <td>${escapeHtml(row.metodo_label || '-')}</td>
                             <td>${escapeHtml(row.moneda || '')} ${escapeHtml(row.monto_label || '0,00')}</td>
                             <td>USD ${escapeHtml(row.monto_usd_equivalente_label || '0,00')}</td>
-                            <td class="text-end">
-                                <button type="button" class="btn page-btn-soft btn-sm js-vcp-detail" data-tab="abonos" data-id="${Number(row.id) || 0}">
-                                    <i class="bi bi-eye me-1"></i>Ver
-                                </button>
-                            </td>
+                            <td class="text-end master-actions-col">${buildViewActionButton('abonos', row.id)}</td>
                         </tr>
                     `).join('');
                 }
                 if (ui.creditsMobile) {
                     ui.creditsMobile.innerHTML = rows.map((row) => `
-                        <article class="ventas-cobros-mobile-card">
+                        <article class="products-mobile-card ventas-cobros-mobile-card">
                             <header class="ventas-cobros-mobile-head">
                                 <strong>${escapeHtml(row.documento_numero || '-')}</strong>
                                 <span>${escapeHtml(row.moneda || '')} ${escapeHtml(row.monto_label || '0,00')}</span>
                             </header>
                             <div class="ventas-cobros-mobile-meta">${escapeHtml(row.cliente_label || '-')}</div>
                             <div class="ventas-cobros-mobile-meta">${escapeHtml(row.estado_credito_label || '-')} | USD ${escapeHtml(row.monto_usd_equivalente_label || '0,00')}</div>
-                            <footer class="ventas-cobros-mobile-actions">
-                                <button type="button" class="btn page-btn-soft btn-icon-only js-vcp-detail" data-tab="abonos" data-id="${Number(row.id) || 0}" title="Ver detalle" aria-label="Ver detalle">
-                                    <i class="bi bi-eye"></i>
-                                </button>
-                            </footer>
+                            <footer class="ventas-cobros-mobile-actions">${buildViewActionButton('abonos', row.id)}</footer>
                         </article>
                     `).join('');
                 }
@@ -296,17 +384,13 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                         <td><span class="ventas-cobros-movement ${escapeHtml(row.tipo_movimiento || 'pago')}">${escapeHtml(row.tipo_movimiento_label || '-')}</span></td>
                         <td>${escapeHtml(row.moneda || '')} ${escapeHtml(row.monto_label || '0,00')}</td>
                         <td>${escapeHtml(row.caja_label || '-')}<br><small class="text-muted">${escapeHtml(row.equipo_label || '-')}</small></td>
-                        <td class="text-end">
-                            <button type="button" class="btn page-btn-soft btn-sm js-vcp-detail" data-tab="pagos" data-id="${Number(row.id) || 0}">
-                                <i class="bi bi-eye me-1"></i>Ver
-                            </button>
-                        </td>
+                        <td class="text-end master-actions-col">${buildViewActionButton('pagos', row.id)}</td>
                     </tr>
                 `).join('');
             }
             if (ui.paymentsMobile) {
                 ui.paymentsMobile.innerHTML = rows.map((row) => `
-                    <article class="ventas-cobros-mobile-card">
+                    <article class="products-mobile-card ventas-cobros-mobile-card">
                         <header class="ventas-cobros-mobile-head">
                             <strong>${escapeHtml(row.documento_numero || '-')}</strong>
                             <span>${escapeHtml(row.moneda || '')} ${escapeHtml(row.monto_label || '0,00')}</span>
@@ -314,11 +398,7 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                         <div class="ventas-cobros-mobile-meta">${escapeHtml(row.cliente_label || '-')}</div>
                         <div class="ventas-cobros-mobile-meta">${escapeHtml(row.tipo_movimiento_label || '-')} | ${escapeHtml(row.metodo_label || '-')}</div>
                         <div class="ventas-cobros-mobile-meta">${escapeHtml(row.caja_label || '-')}</div>
-                        <footer class="ventas-cobros-mobile-actions">
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-vcp-detail" data-tab="pagos" data-id="${Number(row.id) || 0}" title="Ver detalle" aria-label="Ver detalle">
-                                <i class="bi bi-eye"></i>
-                            </button>
-                        </footer>
+                        <footer class="ventas-cobros-mobile-actions">${buildViewActionButton('pagos', row.id)}</footer>
                     </article>
                 `).join('');
             }
@@ -521,6 +601,16 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                     void loadRows();
                 });
             }
+            if (ui.fullscreen instanceof HTMLButtonElement) {
+                ui.fullscreen.addEventListener('click', () => {
+                    const nextState = !state.fullscreen;
+                    if (requestParentFullscreenState(nextState)) {
+                        setFullscreenState(nextState, { applyLocal: false });
+                        return;
+                    }
+                    setFullscreenState(nextState, { applyLocal: true });
+                });
+            }
             if (ui.export instanceof HTMLButtonElement) {
                 ui.export.addEventListener('click', exportCsv);
             }
@@ -553,19 +643,14 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                 ui.search.addEventListener('input', onSearchInput);
             }
 
-            if (ui.pagePrev instanceof HTMLButtonElement) {
-                ui.pagePrev.addEventListener('click', () => {
+            if (ui.pagination instanceof HTMLElement) {
+                ui.pagination.addEventListener('click', (event) => {
+                    const button = event.target instanceof Element ? event.target.closest('[data-page]') : null;
+                    if (!(button instanceof HTMLElement) || state.loading) return;
+                    const page = Number.parseInt(String(button.dataset.page || '0'), 10) || 0;
                     const meta = state.pagination[state.activeTab];
-                    if (meta.page <= 1) return;
-                    meta.page -= 1;
-                    void loadRows();
-                });
-            }
-            if (ui.pageNext instanceof HTMLButtonElement) {
-                ui.pageNext.addEventListener('click', () => {
-                    const meta = state.pagination[state.activeTab];
-                    if (meta.page >= meta.last_page) return;
-                    meta.page += 1;
+                    if (page <= 0 || page === meta.page || page > meta.last_page) return;
+                    meta.page = page;
                     void loadRows();
                 });
             }
@@ -575,6 +660,24 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                 if (!(target instanceof HTMLButtonElement)) return;
                 void onDetailClick(target);
             });
+
+            window.addEventListener('message', (event) => {
+                if (!isEmbedded || event.origin !== window.location.origin) return;
+                const data = event.data && typeof event.data === 'object' ? event.data : null;
+                if (!data || data.type !== frameShellFullscreenStateType) return;
+                setFullscreenState(Boolean(data.active), { applyLocal: false });
+            });
+
+            window.addEventListener('pagehide', () => {
+                if (isEmbedded) {
+                    if (state.fullscreen) {
+                        void requestParentFullscreenState(false);
+                    }
+                    return;
+                }
+                if (!state.fullscreen) return;
+                setFullscreenState(false, { applyLocal: true });
+            });
         };
 
         const boot = async () => {
@@ -582,6 +685,7 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
                 await loadOptions('');
                 renderTab();
                 bindEvents();
+                syncFullscreenButton();
                 await loadRows();
                 root.dataset.cobrosPagosReady = '1';
             } catch (error) {
@@ -594,4 +698,12 @@ if (root && String(root.dataset.cobrosPagosBooted || '0') !== '1') {
         void boot();
     }
 }
+
+};
+
+initVentasPagosModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initVentasPagosModule(scope);
+});
 

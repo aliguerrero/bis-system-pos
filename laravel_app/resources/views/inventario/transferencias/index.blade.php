@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -13,46 +13,110 @@
 
 <section
     id="transferencias-app"
-    class="movimientos-layout"
+    class="products-layout movimientos-layout transferencias-layout"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-list-url="{{ route('inventario.transferencias.list') }}"
     data-options-url="{{ route('inventario.transferencias.options') }}"
     data-store-url="{{ route('inventario.transferencias.store') }}"
     data-update-url-template="{{ route('inventario.transferencias.update', ['transferencia' => '__id__']) }}"
     data-delete-url-template="{{ route('inventario.transferencias.destroy', ['transferencia' => '__id__']) }}"
 >
-    <article class="products-card movimientos-card">
+    <article class="products-card movimientos-card transferencias-card">
         <div class="products-toolbar">
-            <div class="products-toolbar-main">
-                <input
-                    type="search"
-                    class="form-control products-search js-transfer-search"
-                    placeholder="Buscar por estado, almacenes, producto o referencia..."
-                    maxlength="150"
-                >
-                <button
-                    type="button"
-                    class="btn products-refresh-btn js-transfer-refresh"
-                    title="Actualizar transferencias"
-                    aria-label="Actualizar transferencias"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
-                <button
-                    type="button"
-                    class="btn page-btn-primary btn-icon-only js-transfer-create"
-                    title="Nueva transferencia"
-                    aria-label="Nueva transferencia"
-                >
-                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
-                </button>
+            <div class="products-toolbar-main movimientos-toolbar-main transferencias-toolbar-main">
+                <div class="movimientos-toolbar-copy transferencias-toolbar-copy">
+                    <span class="page-kicker mb-1">Inventario</span>
+                    <strong>Transferencias</strong>
+                </div>
+                <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de transferencias">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-transfer-refresh"
+                        title="Actualizar transferencias"
+                        aria-label="Actualizar transferencias"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-transfer-fullscreen"
+                        title="Pantalla completa"
+                        aria-label="Pantalla completa"
+                        aria-pressed="false"
+                    >
+                        <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-primary btn-icon-only js-transfer-create"
+                        title="Nueva transferencia"
+                        aria-label="Nueva transferencia"
+                    >
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
         </div>
+
+        <details class="ventas-control-disclosure movimientos-control-disclosure transferencias-control-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-search-shell">
+                    <input
+                        type="search"
+                        class="form-control products-search js-transfer-search"
+                        placeholder="Buscar por estado, almacenes, producto o referencia..."
+                        maxlength="150"
+                    >
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-transfer-search-scanner"
+                        title="Escanear para buscar transferencia"
+                        aria-label="Escanear para buscar transferencia"
+                        aria-hidden="true"
+                        disabled
+                    >
+                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </details>
+
+        <details class="ventas-control-disclosure movimientos-control-disclosure transferencias-control-disclosure transferencias-summary-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-inline-kpis movimientos-summary transferencias-summary" aria-label="Resumen de transferencias de inventario">
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Transferencias</span>
+                        <strong class="products-inline-kpi-value js-transfer-kpi-total">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Pendientes</span>
+                        <strong class="products-inline-kpi-value js-transfer-kpi-pendientes">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Completadas</span>
+                        <strong class="products-inline-kpi-value js-transfer-kpi-completadas">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Rechazadas</span>
+                        <strong class="products-inline-kpi-value js-transfer-kpi-rechazadas">0</strong>
+                    </article>
+                </div>
+            </div>
+        </details>
 
         <div class="products-mobile-cards js-transfer-mobile-cards"></div>
 
         <div class="products-table-wrap">
             <div class="table-responsive">
-                <table class="table products-table movimientos-table mb-0">
+                <table class="table products-table movimientos-table transferencias-table mb-0">
                     <thead>
                         <tr>
                             <th>Fecha</th>
@@ -74,12 +138,12 @@
             </div>
         </div>
 
-        <div class="products-pagination js-transfer-pagination mt-3"></div>
+        <div class="products-pagination master-pagination js-transfer-pagination mt-3"></div>
     </article>
 </section>
 
 <div class="modal fade" id="transferenciaModal" tabindex="-1" aria-labelledby="transferenciaModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-transfer-modal-title" id="transferenciaModalLabel">Nueva transferencia</h2>

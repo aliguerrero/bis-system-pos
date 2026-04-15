@@ -19,7 +19,8 @@ if (remoteEventsUrl !== '') {
     const appRoot = document.getElementById('remote-scanner-app');
     const posRoot = document.getElementById('ventas-pos-app');
     const forceMobileMode = appRoot && String(appRoot.dataset.mobileMode || '0') === '1';
-    const shouldEnableBridge = Boolean(posRoot || (appRoot && !forceMobileMode));
+    const isAdminShell = document.body instanceof HTMLBodyElement && document.body.classList.contains('app-body');
+    const shouldEnableBridge = Boolean((isAdminShell || posRoot || appRoot) && !forceMobileMode);
 
     if (!forceMobileMode && shouldEnableBridge) {
         const EQUIPO_STORAGE_KEY = 'bis_remote_scanner_equipo_id';
@@ -48,6 +49,7 @@ if (remoteEventsUrl !== '') {
             equipoId: readEquipoId(),
             deviceToken: '',
             lastSessionId: null,
+            lastFocusedTarget: null,
         };
         const authDebug = (scope, detail = {}) => {
             try {
@@ -64,65 +66,312 @@ if (remoteEventsUrl !== '') {
             }
         };
 
+        const isElementNode = (node) => Boolean(node && typeof node === 'object' && node.nodeType === 1);
+        const getNodeTag = (node) => (isElementNode(node) ? String(node.tagName || '').trim().toLowerCase() : '');
+        const isInputElement = (node) => getNodeTag(node) === 'input';
+        const isTextAreaElement = (node) => getNodeTag(node) === 'textarea';
+        const isVirtualKeyboardManagedField = (node) => isElementNode(node)
+            && (
+                String(node.dataset?.appVkManaged || '0') === '1'
+                || String(node.dataset?.posVkManaged || '0') === '1'
+            );
         const isEditableTarget = (node) => {
-            if (!(node instanceof Element)) return false;
-            if (node instanceof HTMLTextAreaElement) {
-                return !node.disabled && !node.readOnly;
+            if (!isElementNode(node)) return false;
+            if (isTextAreaElement(node)) {
+                return !node.disabled && (!node.readOnly || isVirtualKeyboardManagedField(node));
             }
-            if (node instanceof HTMLInputElement) {
+            if (isInputElement(node)) {
                 const type = String(node.type || 'text').toLowerCase();
                 const allowed = ['text', 'search', 'tel', 'url', 'email', 'number'];
-                return allowed.includes(type) && !node.disabled && !node.readOnly;
+                return allowed.includes(type) && !node.disabled && (!node.readOnly || isVirtualKeyboardManagedField(node));
             }
-            if (node instanceof HTMLElement && node.isContentEditable) {
+            if (node.isContentEditable === true) {
                 return true;
             }
             return false;
         };
 
+        const isIframeElement = (node) => getNodeTag(node) === 'iframe';
+
+        const trackedDocuments = new WeakSet();
+        const trackedFrames = new WeakSet();
+        const indicatorNode = document.querySelector('.js-header-remote-reader-indicator');
+
+        const setHeaderIndicator = (status, meta = {}) => {
+            if (!(indicatorNode instanceof HTMLElement)) {
+                return;
+            }
+
+            const nextStatus = String(status || '').trim().toLowerCase() === 'connected'
+                ? 'connected'
+                : 'disconnected';
+            const equipoLabel = String(meta?.equipoLabel || '').trim();
+            const sessionLabel = nextStatus === 'connected'
+                ? 'Lector remoto conectado'
+                : 'Lector remoto desconectado';
+            const detail = equipoLabel !== '' ? ` en ${equipoLabel}` : '';
+            const accessibleLabel = `${sessionLabel}${detail}`;
+
+            indicatorNode.classList.toggle('is-connected', nextStatus === 'connected');
+            indicatorNode.classList.toggle('is-disconnected', nextStatus !== 'connected');
+            indicatorNode.dataset.remoteReaderState = nextStatus;
+            indicatorNode.setAttribute('title', accessibleLabel);
+            indicatorNode.setAttribute('aria-label', accessibleLabel);
+        };
+
+        const rememberFocusedTarget = (node) => {
+            if (isEditableTarget(node)) {
+                state.lastFocusedTarget = node;
+            }
+        };
+
+        const attachFrameTracking = (frame) => {
+            if (!isIframeElement(frame) || trackedFrames.has(frame)) {
+                return;
+            }
+
+            trackedFrames.add(frame);
+            const bindFrameDocument = () => {
+                try {
+                    const frameDocument = frame.contentDocument;
+                    if (frameDocument?.nodeType === 9) {
+                        attachDocumentTracking(frameDocument);
+                    }
+                } catch {
+                    // Ignore cross-origin frames.
+                }
+            };
+
+            frame.addEventListener('load', bindFrameDocument);
+            bindFrameDocument();
+        };
+
+        const attachDocumentTracking = (ownerDocument) => {
+            if (!ownerDocument || ownerDocument.nodeType !== 9 || trackedDocuments.has(ownerDocument)) {
+                return;
+            }
+
+            trackedDocuments.add(ownerDocument);
+            ownerDocument.addEventListener('focusin', (event) => {
+                rememberFocusedTarget(event.target);
+            }, true);
+
+            ownerDocument.querySelectorAll('iframe').forEach((frame) => {
+                attachFrameTracking(frame);
+            });
+        };
+
+        const ensureDocumentTracking = () => {
+            attachDocumentTracking(document);
+            document.querySelectorAll('iframe').forEach((frame) => {
+                attachFrameTracking(frame);
+            });
+        };
+
+        const getDeepActiveEditable = (ownerDocument) => {
+            if (!ownerDocument || ownerDocument.nodeType !== 9) {
+                return null;
+            }
+
+            const active = ownerDocument.activeElement;
+            if (isEditableTarget(active)) {
+                return active;
+            }
+
+            if (isIframeElement(active)) {
+                try {
+                    const nested = getDeepActiveEditable(active.contentDocument);
+                    if (nested) {
+                        return nested;
+                    }
+                } catch {
+                    // Ignore cross-origin frames.
+                }
+            }
+
+            for (const frame of ownerDocument.querySelectorAll('iframe')) {
+                if (!isIframeElement(frame)) continue;
+                try {
+                    const nested = getDeepActiveEditable(frame.contentDocument);
+                    if (nested) {
+                        return nested;
+                    }
+                } catch {
+                    // Ignore cross-origin frames.
+                }
+            }
+
+            return null;
+        };
+
         const resolveRemoteScanTarget = (node) => {
-            if (!(node instanceof Element)) return false;
-            if (node instanceof HTMLInputElement && node.classList.contains('js-pos-code-input')) {
+            if (!isElementNode(node)) return false;
+            if (isInputElement(node) && node.classList.contains('js-pos-code-input')) {
                 return 'sku';
             }
-            if (node instanceof HTMLInputElement && node.classList.contains('js-pos-product-search')) {
+            if (isInputElement(node) && node.classList.contains('js-pos-product-search')) {
                 return 'search';
             }
             const explicitTarget = String(node.getAttribute('data-remote-scan-target') || '').trim().toLowerCase();
+            if (explicitTarget === 'off' || explicitTarget === 'ignore' || explicitTarget === 'disabled') {
+                return null;
+            }
             if (explicitTarget === 'sku') return 'sku';
             if (explicitTarget === 'search') return 'search';
-            if (explicitTarget === 'allow') return 'search';
-            return null;
+            if (explicitTarget === 'replace') return 'replace';
+            if (explicitTarget === 'field') return 'field';
+            if (explicitTarget === 'allow') return 'replace';
+            return 'replace';
+        };
+
+        const canUseTextSelection = (input) => {
+            if (!isInputElement(input) && !isTextAreaElement(input)) {
+                return false;
+            }
+            if (isTextAreaElement(input)) {
+                return true;
+            }
+            const inputType = String(input.type || 'text').trim().toLowerCase();
+            return !['number', 'range', 'date', 'datetime-local', 'month', 'time', 'week', 'color'].includes(inputType);
+        };
+
+        const insertIntoTextControl = (control, value, mode) => {
+            const nextMode = String(mode || 'field').trim().toLowerCase();
+            if (!canUseTextSelection(control) || ['sku', 'search', 'replace'].includes(nextMode)) {
+                control.value = value;
+                const cursor = value.length;
+                if (typeof control.setSelectionRange === 'function' && canUseTextSelection(control)) {
+                    try {
+                        control.setSelectionRange(cursor, cursor);
+                    } catch {
+                        // Ignore unsupported input types.
+                    }
+                }
+                return;
+            }
+
+            const start = Number.isFinite(control.selectionStart) ? Number(control.selectionStart) : control.value.length;
+            const end = Number.isFinite(control.selectionEnd) ? Number(control.selectionEnd) : start;
+            if (typeof control.setRangeText === 'function') {
+                try {
+                    control.setRangeText(value, start, end, 'end');
+                    return;
+                } catch {
+                    // Fallback to manual merge below.
+                }
+            }
+
+            const baseValue = String(control.value || '');
+            const nextValue = `${baseValue.slice(0, start)}${value}${baseValue.slice(end)}`;
+            control.value = nextValue;
+            const cursor = start + value.length;
+            if (typeof control.setSelectionRange === 'function') {
+                try {
+                    control.setSelectionRange(cursor, cursor);
+                } catch {
+                    // Ignore unsupported input types.
+                }
+            }
+        };
+
+        const insertIntoContentEditable = (element, value, mode) => {
+            if (!isElementNode(element) || element.isContentEditable !== true) {
+                return false;
+            }
+
+            const nextMode = String(mode || 'replace').trim().toLowerCase();
+            if (nextMode !== 'field') {
+                element.textContent = value;
+                return true;
+            }
+
+            const ownerWindow = element.ownerDocument?.defaultView || window;
+            const selection = typeof ownerWindow.getSelection === 'function'
+                ? ownerWindow.getSelection()
+                : null;
+            if (!selection || selection.rangeCount === 0) {
+                element.focus();
+                try {
+                    return ownerWindow.document?.execCommand?.('insertText', false, value) !== false;
+                } catch {
+                    return false;
+                }
+            }
+
+            const range = selection.getRangeAt(0);
+            range.deleteContents();
+            const textNode = element.ownerDocument.createTextNode(value);
+            range.insertNode(textNode);
+            range.setStartAfter(textNode);
+            range.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
         };
 
         const insertCodeInActiveElement = (code) => {
             const value = String(code || '').trim();
             if (value === '') return false;
 
-            const active = document.activeElement;
-            if (!isEditableTarget(active)) return false;
+            ensureDocumentTracking();
+            const active = getDeepActiveEditable(document);
+            if (active) {
+                rememberFocusedTarget(active);
+            }
+            const fallback = state.lastFocusedTarget && state.lastFocusedTarget.isConnected
+                && isEditableTarget(state.lastFocusedTarget)
+                ? state.lastFocusedTarget
+                : null;
+            const target = active || fallback;
+            if (!isEditableTarget(target)) return false;
 
-            if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
-                const targetMode = resolveRemoteScanTarget(active);
+            if (typeof target.focus === 'function') {
+                try {
+                    target.focus({ preventScroll: true });
+                } catch {
+                    target.focus();
+                }
+            }
+
+            if (isInputElement(target) || isTextAreaElement(target)) {
+                const targetMode = resolveRemoteScanTarget(target);
                 if (!targetMode) {
                     return false;
                 }
-                active.value = value;
-                const cursor = value.length;
-                active.setSelectionRange(cursor, cursor);
-                active.dispatchEvent(new Event('input', { bubbles: true }));
+                insertIntoTextControl(target, value, targetMode);
+                const ownerWindow = target.ownerDocument?.defaultView || window;
+                const OwnerEvent = ownerWindow.Event || Event;
+                const OwnerKeyboardEvent = ownerWindow.KeyboardEvent || KeyboardEvent;
+                target.dispatchEvent(new OwnerEvent('input', { bubbles: true }));
+                target.dispatchEvent(new OwnerEvent('change', { bubbles: true }));
                 const shouldSubmit = targetMode === 'sku'
-                    || String(active.getAttribute('data-remote-scan-submit') || '').trim().toLowerCase() === 'enter';
+                    || String(target.getAttribute('data-remote-scan-submit') || '').trim().toLowerCase() === 'enter';
                 if (shouldSubmit) {
-                    active.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-                    active.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-                    active.dispatchEvent(new Event('change', { bubbles: true }));
+                    target.dispatchEvent(new OwnerKeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+                    target.dispatchEvent(new OwnerKeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
                 }
                 return true;
             }
 
+            if (target.isContentEditable === true) {
+                const targetMode = resolveRemoteScanTarget(target);
+                if (!targetMode) {
+                    return false;
+                }
+                const inserted = insertIntoContentEditable(target, value, targetMode);
+                if (inserted) {
+                    const ownerWindow = target.ownerDocument?.defaultView || window;
+                    const OwnerEvent = ownerWindow.Event || Event;
+                    target.dispatchEvent(new OwnerEvent('input', { bubbles: true }));
+                    target.dispatchEvent(new OwnerEvent('change', { bubbles: true }));
+                }
+                return inserted;
+            }
+
             return false;
         };
+
+        setHeaderIndicator('disconnected');
 
         const setEquipoId = (equipoId) => {
             const id = Number.parseInt(String(equipoId || '0'), 10);
@@ -233,15 +482,12 @@ if (remoteEventsUrl !== '') {
                 schedulePoll(1500);
                 return;
             }
-            if (state.equipoId === null) {
-                schedulePoll(2500);
-                return;
-            }
             if (document.visibilityState === 'hidden') {
                 schedulePoll(3000);
                 return;
             }
 
+            ensureDocumentTracking();
             state.polling = true;
             try {
                 const params = new URLSearchParams();
@@ -264,6 +510,7 @@ if (remoteEventsUrl !== '') {
                 if (!response.ok) {
                     if ([401, 403].includes(response.status)) {
                         state.authErrorStreak += 1;
+                        setHeaderIndicator('disconnected');
                         authDebug('poll.unauthorized', {
                             requestUrl,
                             responseStatus: Number(response.status || 0),
@@ -292,6 +539,7 @@ if (remoteEventsUrl !== '') {
                         return;
                     }
                     if (response.status === 404) {
+                        setHeaderIndicator('disconnected');
                         authDebug('poll.not-found', {
                             requestUrl,
                             responseStatus: Number(response.status || 0),
@@ -314,6 +562,7 @@ if (remoteEventsUrl !== '') {
                         return;
                     }
                     state.errorStreak += 1;
+                    setHeaderIndicator('disconnected');
                     schedulePoll(state.errorStreak > 3 ? 5000 : 2000);
                     return;
                 }
@@ -322,17 +571,27 @@ if (remoteEventsUrl !== '') {
                 state.authBlocked = false;
                 state.authNotified = false;
                 const payload = await response.json();
+                const payloadEquipoId = Number(payload?.equipo?.id || 0);
+                const equipoLabel = [
+                    String(payload?.equipo?.codigo || '').trim(),
+                    String(payload?.equipo?.nombre || '').trim(),
+                ].filter((part) => part !== '').join(' | ');
+                if (payloadEquipoId > 0 && payloadEquipoId !== state.equipoId) {
+                    setEquipoId(payloadEquipoId);
+                }
                 const sessionState = String(payload?.session?.estado || '').trim().toLowerCase();
                 const activeSessionId = Number(payload?.session?.id || 0);
                 if (sessionState !== 'conectado' || activeSessionId <= 0) {
                     state.lastSessionId = null;
                     state.errorStreak = 0;
+                    setHeaderIndicator('disconnected', { equipoLabel });
                     schedulePoll(1200);
                     return;
                 }
 
                 const events = Array.isArray(payload?.events) ? payload.events : [];
                 state.lastSessionId = activeSessionId;
+                setHeaderIndicator('connected', { equipoLabel });
 
                 events.forEach((row) => {
                     const eventId = Number(row?.id || 0);
@@ -355,6 +614,7 @@ if (remoteEventsUrl !== '') {
                     errorStreak: Number(state.errorStreak || 0),
                 });
                 state.errorStreak += 1;
+                setHeaderIndicator('disconnected');
                 schedulePoll(state.errorStreak > 2 ? 4500 : 2200);
             } finally {
                 state.polling = false;

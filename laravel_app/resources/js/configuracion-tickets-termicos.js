@@ -1,4 +1,5 @@
-const root = document.getElementById('ticket-thermal-config-app');
+﻿const initConfiguracionTicketsTermicosModule = (scope = document) => {
+    const root = scope.querySelector('#ticket-thermal-config-app');
 
 if (root) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
@@ -1296,3 +1297,11 @@ if (root) {
     initTooltips();
     schedulePreview(20);
 }
+
+};
+
+initConfiguracionTicketsTermicosModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail?.root : document;
+    initConfiguracionTicketsTermicosModule(scope);
+});

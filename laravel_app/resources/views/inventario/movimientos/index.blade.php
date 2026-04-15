@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -13,7 +13,8 @@
 
 <section
     id="movimientos-app"
-    class="movimientos-layout"
+    class="products-layout movimientos-layout"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-list-url="{{ route('inventario.movimientos.list') }}"
     data-options-url="{{ route('inventario.movimientos.options') }}"
     data-store-url="{{ route('inventario.movimientos.store') }}"
@@ -22,31 +23,94 @@
 >
     <article class="products-card movimientos-card">
         <div class="products-toolbar">
-            <div class="products-toolbar-main">
-                <input
-                    type="search"
-                    class="form-control products-search js-mov-search"
-                    placeholder="Buscar por tipo, almacen, producto, referencia o motivo..."
-                    maxlength="150"
-                >
-                <button
-                    type="button"
-                    class="btn products-refresh-btn js-mov-refresh"
-                    title="Actualizar movimientos"
-                    aria-label="Actualizar movimientos"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
-                <button
-                    type="button"
-                    class="btn page-btn-primary btn-icon-only js-mov-create"
-                    title="Nuevo movimiento"
-                    aria-label="Nuevo movimiento"
-                >
-                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
-                </button>
+            <div class="products-toolbar-main movimientos-toolbar-main">
+                <div class="movimientos-toolbar-copy">
+                    <span class="page-kicker mb-1">Inventario</span>
+                    <strong>Movimientos</strong>
+                </div>
+                <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de movimientos">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-mov-refresh"
+                        title="Actualizar movimientos"
+                        aria-label="Actualizar movimientos"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-mov-fullscreen"
+                        title="Pantalla completa"
+                        aria-label="Pantalla completa"
+                        aria-pressed="false"
+                    >
+                        <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-primary btn-icon-only js-mov-create"
+                        title="Nuevo movimiento"
+                        aria-label="Nuevo movimiento"
+                    >
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
         </div>
+
+        <details class="ventas-control-disclosure movimientos-control-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-search-shell">
+                    <input
+                        type="search"
+                        class="form-control products-search js-mov-search"
+                        placeholder="Buscar por tipo, almacen, producto, referencia o motivo..."
+                        maxlength="150"
+                    >
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-mov-search-scanner"
+                        title="Escanear para buscar movimiento"
+                        aria-label="Escanear para buscar movimiento"
+                        aria-hidden="true"
+                        disabled
+                    >
+                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </details>
+
+        <details class="ventas-control-disclosure movimientos-control-disclosure movimientos-summary-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-inline-kpis movimientos-summary" aria-label="Resumen de movimientos de inventario">
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Movimientos</span>
+                        <strong class="products-inline-kpi-value js-mov-kpi-total">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Entradas</span>
+                        <strong class="products-inline-kpi-value js-mov-kpi-entradas">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Salidas</span>
+                        <strong class="products-inline-kpi-value js-mov-kpi-salidas">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Ajustes / transfer.</span>
+                        <strong class="products-inline-kpi-value js-mov-kpi-operativos">0</strong>
+                    </article>
+                </div>
+            </div>
+        </details>
 
         <div class="products-mobile-cards js-mov-mobile-cards"></div>
 
@@ -75,12 +139,12 @@
             </div>
         </div>
 
-        <div class="products-pagination js-mov-pagination mt-3"></div>
+        <div class="products-pagination master-pagination js-mov-pagination mt-3"></div>
     </article>
 </section>
 
 <div class="modal fade" id="movimientoModal" tabindex="-1" aria-labelledby="movimientoModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-mov-modal-title" id="movimientoModalLabel">Nuevo movimiento</h2>

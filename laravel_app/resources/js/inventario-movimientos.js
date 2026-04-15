@@ -1,8 +1,21 @@
 ﻿import { playScannerSound } from './scanner-sound';
 
-const root = document.getElementById('movimientos-app');
+import {
+    configureMoneyInput,
+    configureQuantityInput,
+    formatMoneyNumber,
+    formatQuantityNumber,
+} from './inventory-number-format';
 
-if (root) {
+const initMovimientosModule = (scope = document) => {
+    const root = scope.querySelector('#movimientos-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'movimientos-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const urls = {
         list: String(root.dataset.listUrl || ''),
@@ -14,11 +27,17 @@ if (root) {
 
     const ui = {
         search: root.querySelector('.js-mov-search'),
+        searchScanner: root.querySelector('.js-mov-search-scanner'),
         refresh: root.querySelector('.js-mov-refresh'),
+        fullscreen: root.querySelector('.js-mov-fullscreen'),
         create: root.querySelector('.js-mov-create'),
         tbody: root.querySelector('.js-mov-tbody'),
         mobileCards: root.querySelector('.js-mov-mobile-cards'),
         pagination: root.querySelector('.js-mov-pagination'),
+        totalMovimientos: root.querySelector('.js-mov-kpi-total'),
+        entradas: root.querySelector('.js-mov-kpi-entradas'),
+        salidas: root.querySelector('.js-mov-kpi-salidas'),
+        operativos: root.querySelector('.js-mov-kpi-operativos'),
     };
 
     const modalEl = document.getElementById('movimientoModal');
@@ -72,6 +91,7 @@ if (root) {
         stream: null,
         detector: null,
         timer: null,
+        target: 'producto',
     };
 
     const state = {
@@ -79,6 +99,7 @@ if (root) {
         search: '',
         requestToken: 0,
         searchTimeout: null,
+        fullscreen: false,
         rows: new Map(),
         options: {
             almacenes: [],
@@ -89,6 +110,7 @@ if (root) {
         selectedProductId: 0,
         pickerOpen: false,
     };
+    const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
     const alerts = () => window.BISAlerts || null;
     const notify = (type, message) => {
@@ -99,21 +121,38 @@ if (root) {
         }
     };
 
-    const confirmAction = async (title, text) => {
+    const confirmWithKeyword = async ({
+        title,
+        text,
+        keyword = 'CONFIRMAR',
+        confirmButtonText = 'Eliminar',
+    }) => {
         const alertApi = alerts();
         if (!alertApi?.confirm) {
             return false;
         }
+
         const result = await alertApi.confirm({
             icon: 'warning',
             title,
             text,
+            input: 'text',
+            inputLabel: `Escribe ${keyword} para continuar`,
+            inputPlaceholder: keyword,
             showCancelButton: true,
-            confirmButtonText: 'Si, continuar',
+            confirmButtonText,
             cancelButtonText: 'Cancelar',
-            confirmButtonColor: '#111827',
-            cancelButtonColor: '#6b7280',
+            confirmButtonColor: '#b91c1c',
+            cancelButtonColor: '#64748b',
+            preConfirm: (value) => {
+                if (String(value || '').trim() !== keyword) {
+                    alertApi.showValidationMessage?.(`Debes escribir ${keyword} exactamente para continuar.`);
+                    return false;
+                }
+                return true;
+            },
         });
+
         return Boolean(result?.isConfirmed);
     };
 
@@ -124,20 +163,71 @@ if (root) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
+    const n = (value, decimals = 0) => Number(value || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+
+    const syncFullscreenButton = () => {
+        if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = ui.fullscreen.querySelector('i');
+        ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+        ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const syncLocalFullscreen = () => {
+        document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+        document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+        root.classList.toggle('is-view-fullscreen', state.fullscreen);
+    };
+
+    const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+        state.fullscreen = Boolean(active);
+        syncFullscreenButton();
+        if (applyLocal) {
+            syncLocalFullscreen();
+        }
+    };
+
+    const requestParentFullscreenState = (active) => {
+        if (!isEmbedded) return false;
+        try {
+            window.parent.postMessage({
+                type: frameShellFullscreenMessageType,
+                active: Boolean(active),
+            }, window.location.origin);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+    const syncMovSummary = (summary = {}) => {
+        const ajustes = Number(summary?.ajustes || 0);
+        const transferencias = Number(summary?.transferencias || 0);
+        if (ui.totalMovimientos instanceof HTMLElement) {
+            ui.totalMovimientos.textContent = n(summary?.total_movimientos || 0, 0);
+        }
+        if (ui.entradas instanceof HTMLElement) {
+            ui.entradas.textContent = n(summary?.entradas || 0, 0);
+        }
+        if (ui.salidas instanceof HTMLElement) {
+            ui.salidas.textContent = n(summary?.salidas || 0, 0);
+        }
+        if (ui.operativos instanceof HTMLElement) {
+            ui.operativos.textContent = n(ajustes + transferencias, 0);
+        }
+    };
+
     const toNumber = (value, fallback = 0) => {
         const parsed = Number.parseFloat(String(value ?? '').replace(',', '.'));
         return Number.isFinite(parsed) ? parsed : fallback;
-    };
-
-    const formatDecimal = (value, decimals = 4, locale = false) => {
-        const safe = Number.isFinite(Number(value)) ? Number(value) : 0;
-        if (!locale) {
-            return safe.toFixed(decimals);
-        }
-        return safe.toLocaleString('es-VE', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-        });
     };
 
     const routeWithId = (template, id) => String(template || '').replace('__id__', String(id));
@@ -154,6 +244,22 @@ if (root) {
         .trim()
         .toLowerCase()
         .replace(/\s+/g, '');
+
+    const currentProduct = () => state.productsById.get(Number(state.selectedProductId || 0)) || null;
+
+    const syncQuantityField = (product = null, defaultValue = null) => {
+        const type = String(form.tipo?.value || 'entrada');
+        configureQuantityInput(form.cantidad, product?.unidad || currentProduct()?.unidad || 'UND', {
+            min: type === 'ajuste' ? '-999999999' : '0',
+            defaultValue,
+            fallbackIntegerPlaceholder: type === 'ajuste' ? '0' : '1',
+        });
+    };
+
+    const syncMoneyFields = ({ cost = null, total = null } = {}) => {
+        configureMoneyInput(form.costo, { min: '0', defaultValue: cost });
+        configureMoneyInput(form.total, { min: '0', defaultValue: total });
+    };
 
     const nowInputValue = () => {
         const now = new Date();
@@ -319,6 +425,7 @@ if (root) {
 
             const rows = Array.isArray(payload.rows) ? payload.rows : [];
             state.rows = new Map(rows.map((row) => [Number(row.id), row]));
+            syncMovSummary(payload.summary || {});
             renderTable(rows);
             renderCards(rows);
             if (ui.pagination instanceof HTMLElement) {
@@ -334,6 +441,7 @@ if (root) {
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = '';
             }
+            syncMovSummary({});
         }
     };
 
@@ -411,16 +519,18 @@ if (root) {
         if (type !== 'ajuste' && form.cantidad instanceof HTMLInputElement) {
             const value = toNumber(form.cantidad.value, 0);
             if (value < 0) {
-                form.cantidad.value = formatDecimal(Math.abs(value), 4);
+                form.cantidad.value = formatQuantityNumber(Math.abs(value), currentProduct()?.unidad || 'UND', false);
             }
         }
+
+        syncQuantityField();
     };
 
     const updateTotal = () => {
         if (!(form.total instanceof HTMLInputElement)) return;
         const qty = Math.abs(toNumber(form.cantidad?.value, 0));
         const cost = Math.max(0, toNumber(form.costo?.value, 0));
-        form.total.value = formatDecimal(qty * cost, 4);
+        form.total.value = formatMoneyNumber(qty * cost, false);
     };
 
     const renderAlmacenOptions = (selectedId = 0) => {
@@ -497,6 +607,7 @@ if (root) {
             form.productoSelected.textContent = 'Sin producto seleccionado.';
         }
         setCurrencyUnits('VES');
+        syncQuantityField(null, String(form.tipo?.value || 'entrada') === 'ajuste' ? 0 : 1);
     };
 
     const selectProduct = (product, options = {}) => {
@@ -519,10 +630,12 @@ if (root) {
         }
 
         setCurrencyUnits(selected.moneda);
+        syncQuantityField(selected);
+        syncMoneyFields();
 
         const applyCost = options.applyCost !== false;
         if (applyCost && form.costo instanceof HTMLInputElement) {
-            form.costo.value = formatDecimal(toNumber(selected.costo_base, 0), 4);
+            form.costo.value = formatMoneyNumber(toNumber(selected.costo_base, 0), false);
             updateTotal();
         }
     };
@@ -663,17 +776,10 @@ if (root) {
         if (form.productoSearch instanceof HTMLInputElement) {
             form.productoSearch.value = '';
         }
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = '1.0000';
-        }
-        if (form.costo instanceof HTMLInputElement) {
-            form.costo.value = '0.0000';
-        }
-        if (form.total instanceof HTMLInputElement) {
-            form.total.value = '0.0000';
-        }
+        syncMoneyFields({ cost: 0, total: 0 });
 
         updateTypeHelp();
+        syncQuantityField(null, 1);
         updateTotal();
     };
 
@@ -737,15 +843,11 @@ if (root) {
         };
         selectProduct(product, { applyCost: false });
 
-        if (form.cantidad instanceof HTMLInputElement) {
-            const qty = String(row.tipo || '') === 'ajuste'
-                ? Number(row.cantidad_signed || 0)
-                : Math.abs(Number(row.cantidad || 0));
-            form.cantidad.value = formatDecimal(qty, 4);
-        }
-        if (form.costo instanceof HTMLInputElement) {
-            form.costo.value = formatDecimal(toNumber(row.costo_unitario, 0), 4);
-        }
+        const qty = String(row.tipo || '') === 'ajuste'
+            ? Number(row.cantidad_signed || 0)
+            : Math.abs(Number(row.cantidad || 0));
+        syncQuantityField(product, qty);
+        syncMoneyFields({ cost: row.costo_unitario || 0 });
         if (form.motivo instanceof HTMLInputElement) {
             form.motivo.value = String(row.motivo || '');
         }
@@ -768,10 +870,10 @@ if (root) {
         const type = String(form.tipo?.value || 'entrada');
         const rawQty = toNumber(form.cantidad?.value, 0);
         const normalizedQty = type === 'ajuste' ? rawQty : Math.abs(rawQty);
-        data.append('cantidad', formatDecimal(normalizedQty, 4));
+        data.append('cantidad', formatQuantityNumber(normalizedQty, currentProduct()?.unidad || 'UND', false));
 
         const cost = Math.max(0, toNumber(form.costo?.value, 0));
-        data.append('costo_unitario', formatDecimal(cost, 4));
+        data.append('costo_unitario', formatMoneyNumber(cost, false));
 
         data.append('motivo', String(form.motivo?.value || '').trim());
         data.append('referencia_documento', String(form.referencia?.value || '').trim());
@@ -838,22 +940,29 @@ if (root) {
             return;
         }
 
-        const confirmed = await confirmAction(
-            'Eliminar movimiento',
-            'Esta accion revertira el impacto del movimiento en stock y eliminara su registro.'
-        );
+        const row = state.rows.get(movementId);
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar movimiento',
+            text: `Esta accion revertira el impacto en stock y eliminara el movimiento de ${row?.producto_nombre || 'este producto'}.`,
+            confirmButtonText: 'Eliminar',
+        });
         if (!confirmed) {
             return;
         }
 
+        const body = new FormData();
+        body.append('_method', 'DELETE');
+        body.append('confirmation', 'CONFIRMAR');
+
         try {
             const response = await fetch(routeWithId(urls.destroy, movementId), {
-                method: 'DELETE',
+                method: 'POST',
                 headers: {
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
+                body,
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload?.ok === false) {
@@ -882,7 +991,27 @@ if (root) {
         'data_matrix',
         'pdf417',
     ];
-    const isMobileScannerView = () => window.matchMedia('(max-width: 767.98px)').matches;
+    const isTouchTabletOrPhone = () => {
+        const viewportWidth = Number(window.innerWidth || document.documentElement?.clientWidth || 0);
+        const viewportHeight = Number(window.innerHeight || document.documentElement?.clientHeight || 0);
+        const shortSide = Math.min(viewportWidth || 0, viewportHeight || 0);
+        const coarsePointer = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+        const touchPoints = Number(navigator.maxTouchPoints || navigator.msMaxTouchPoints || 0);
+        return (coarsePointer || touchPoints > 0) && shortSide > 0 && shortSide <= 1024;
+    };
+    const isMobileScannerView = () => isTouchTabletOrPhone();
+    const isScannerSearchDevice = () => isTouchTabletOrPhone();
+
+    const syncSearchScannerAvailability = () => {
+        const enabled = isScannerSearchDevice();
+        root.classList.toggle('is-search-scanner-enabled', enabled);
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.disabled = !enabled;
+            ui.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+    };
+
+    const scannerTargetLabel = () => scanner.target === 'search' ? 'busqueda de movimientos' : 'selector de producto';
 
     const setScannerStatus = (message, mode = 'info') => {
         if (!(scanner.status instanceof HTMLElement)) return;
@@ -955,6 +1084,19 @@ if (root) {
         if (!scanned) return;
         playScannerBeep('ok');
 
+        if (scanner.target === 'search') {
+            if (ui.search instanceof HTMLInputElement) {
+                ui.search.value = scanned;
+                ui.search.dispatchEvent(new Event('input', { bubbles: true }));
+                ui.search.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            notify('success', 'Codigo detectado para la busqueda de movimientos.');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}`, 'success');
+            stopScanner();
+            scannerModal?.hide();
+            return;
+        }
+
         if (form.productoSearch instanceof HTMLInputElement) {
             form.productoSearch.value = scanned;
         }
@@ -964,12 +1106,12 @@ if (root) {
             selectProduct(directProduct, { applyCost: true });
             closeProductResults();
             notify('success', 'Producto localizado por codigo.');
-            setScannerStatus(`Codigo detectado: ${scanned}`, 'success');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}`, 'success');
         } else {
             const filtered = filterProducts(scanned);
             renderProductResults(filtered);
             notify('warning', 'Codigo detectado. Selecciona el producto de la lista sugerida.');
-            setScannerStatus(`Codigo detectado: ${scanned}. Selecciona el producto sugerido.`, 'success');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}. Selecciona el producto sugerido.`, 'success');
         }
 
         stopScanner();
@@ -1097,9 +1239,29 @@ if (root) {
             });
         }
 
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
         if (ui.create instanceof HTMLButtonElement) {
             ui.create.addEventListener('click', () => {
                 openCreateModal();
+            });
+        }
+
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.addEventListener('click', () => {
+                if (!scannerModal || ui.searchScanner?.disabled) return;
+                scanner.target = 'search';
+                setScannerStatus('Escaneo activo para busqueda de movimientos.');
+                scannerModal.show();
             });
         }
 
@@ -1209,6 +1371,8 @@ if (root) {
 
         if (form.openScanner instanceof HTMLButtonElement) {
             form.openScanner.addEventListener('click', () => {
+                scanner.target = 'producto';
+                setScannerStatus('Escaneo activo para selector de producto.');
                 scannerModal?.show();
             });
         }
@@ -1265,6 +1429,25 @@ if (root) {
                 stopScanner();
             });
         }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!state.fullscreen) return;
+            if (isEmbedded) {
+                void requestParentFullscreenState(false);
+                return;
+            }
+            setFullscreenState(false, { applyLocal: true });
+        });
+
+        window.addEventListener('resize', syncSearchScannerAvailability);
+        window.addEventListener('orientationchange', syncSearchScannerAvailability);
     };
 
     const initTooltips = () => {
@@ -1275,6 +1458,8 @@ if (root) {
     };
 
     initTooltips();
+    syncFullscreenButton();
+    syncSearchScannerAvailability();
     bindEvents();
     loadOptions()
         .catch(() => {
@@ -1283,5 +1468,10 @@ if (root) {
         .finally(() => {
             loadList();
         });
-}
+};
+
+initMovimientosModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initMovimientosModule(event?.detail?.container || document);
+});
 

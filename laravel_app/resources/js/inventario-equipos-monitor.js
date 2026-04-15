@@ -1,6 +1,7 @@
-const root = document.getElementById('equipos-monitor-app');
+﻿const initInventarioEquiposMonitorModule = (scope = document) => {
+    const root = scope.querySelector('#equipos-monitor-app');
 
-if (root) {
+    if (root) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const listUrl = String(root.dataset.listUrl || '').trim();
     const updateNameUrlTemplate = String(root.dataset.updateNameUrlTemplate || '').trim();
@@ -226,4 +227,12 @@ if (root) {
         fetchRows(true);
     }, 8000);
 }
+
+};
+
+initInventarioEquiposMonitorModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initInventarioEquiposMonitorModule(scope);
+});
 

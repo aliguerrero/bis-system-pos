@@ -3,12 +3,15 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "vite build",
+        "build": "vite build && node scripts/sync-vite-build.mjs",
         "dev": "vite"
     },
     "dependencies": {
+        "bootstrap": "^5.3.3",
+        "bootstrap-icons": "^1.11.3",
         "html-to-image": "^1.11.13",
         "jsbarcode": "^3.12.3",
+        "leaflet": "^1.9.4",
         "notyf": "^3.10.0",
         "qrcode": "^1.5.4",
         "react": "^19.2.0",

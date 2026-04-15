@@ -1,6 +1,14 @@
-const root = document.getElementById('proveedores-app');
+import { playScannerSound } from './scanner-sound';
 
-if (root) {
+const initProveedoresModule = (scope = document) => {
+    const root = scope.querySelector('#proveedores-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'proveedores-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const urls = {
         list: String(root.dataset.listUrl || ''),
@@ -9,19 +17,26 @@ if (root) {
         store: String(root.dataset.storeUrl || ''),
         update: String(root.dataset.updateUrlTemplate || ''),
         destroy: String(root.dataset.deleteUrlTemplate || ''),
+        deactivate: String(root.dataset.deactivateUrlTemplate || ''),
     };
 
     const ui = {
         search: root.querySelector('.js-proveedor-search'),
+        searchScanner: root.querySelector('.js-proveedor-search-scanner'),
         refresh: root.querySelector('.js-proveedor-refresh'),
+        fullscreen: root.querySelector('.js-proveedor-fullscreen'),
         create: root.querySelector('.js-proveedor-create'),
         tbody: root.querySelector('.js-proveedor-tbody'),
         mobileCards: root.querySelector('.js-proveedor-mobile-cards'),
         pagination: root.querySelector('.js-proveedor-pagination'),
+        totalProviders: root.querySelector('.js-proveedor-kpi-total-proveedores'),
+        totalProducts: root.querySelector('.js-proveedor-kpi-total-productos'),
     };
 
     const modalEl = document.getElementById('proveedorModal');
     const modal = modalEl ? new bootstrap.Modal(modalEl) : null;
+    const scannerModalEl = document.getElementById('proveedorScannerModal');
+    const scannerModal = scannerModalEl ? new bootstrap.Modal(scannerModalEl) : null;
     const productsModalEl = document.getElementById('proveedorProductosModal');
     const productsModal = productsModalEl ? new bootstrap.Modal(productsModalEl) : null;
 
@@ -55,16 +70,32 @@ if (root) {
         requestToken: 0,
         productsRequestToken: 0,
         searchTimeout: null,
+        fullscreen: false,
         rows: new Map(),
         categorias: [],
     };
+    const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
     const providerProducts = {
         title: productsModalEl?.querySelector('.js-proveedor-products-title'),
         subtitle: productsModalEl?.querySelector('.js-proveedor-products-subtitle'),
-        summary: productsModalEl?.querySelector('.js-proveedor-products-summary'),
         tbody: productsModalEl?.querySelector('.js-proveedor-products-tbody'),
         mobileCards: productsModalEl?.querySelector('.js-proveedor-products-mobile'),
+    };
+
+    const scanner = {
+        video: scannerModalEl?.querySelector('.js-proveedor-scanner-video'),
+        wrap: scannerModalEl?.querySelector('.product-scanner-video-wrap'),
+        status: scannerModalEl?.querySelector('.js-proveedor-scanner-status'),
+        camera: scannerModalEl?.querySelector('.js-proveedor-scanner-camera'),
+        start: scannerModalEl?.querySelector('.js-proveedor-scanner-start'),
+        stop: scannerModalEl?.querySelector('.js-proveedor-scanner-stop'),
+        file: scannerModalEl?.querySelector('.js-proveedor-scanner-file'),
+        active: false,
+        stream: null,
+        detector: null,
+        timer: null,
+        targetInput: null,
     };
 
     const alerts = () => window.BISAlerts || null;
@@ -94,6 +125,41 @@ if (root) {
         return Boolean(result?.isConfirmed);
     };
 
+    const confirmWithKeyword = async ({
+        title,
+        text,
+        keyword = 'CONFIRMAR',
+        confirmButtonText = 'Confirmar',
+    }) => {
+        const alertApi = alerts();
+        if (!alertApi?.confirm) {
+            return false;
+        }
+
+        const result = await alertApi.confirm({
+            icon: 'warning',
+            title,
+            text,
+            input: 'text',
+            inputLabel: `Escribe ${keyword} para continuar`,
+            inputPlaceholder: keyword,
+            showCancelButton: true,
+            confirmButtonText,
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#b91c1c',
+            cancelButtonColor: '#64748b',
+            preConfirm: (value) => {
+                if (String(value || '').trim() !== keyword) {
+                    alertApi.showValidationMessage?.(`Debes escribir ${keyword} exactamente para continuar.`);
+                    return false;
+                }
+                return true;
+            },
+        });
+
+        return Boolean(result?.isConfirmed);
+    };
+
     const routeWithId = (template, id) => String(template || '').replace('__id__', String(id));
 
     const e = (value) => String(value ?? '')
@@ -102,6 +168,60 @@ if (root) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+
+    const n = (value, decimals = 0) => Number(value || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+
+    const syncFullscreenButton = () => {
+        if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = ui.fullscreen.querySelector('i');
+        ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+        ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const syncLocalFullscreen = () => {
+        document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+        document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+        root.classList.toggle('is-view-fullscreen', state.fullscreen);
+    };
+
+    const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+        state.fullscreen = Boolean(active);
+        syncFullscreenButton();
+        if (applyLocal) {
+            syncLocalFullscreen();
+        }
+    };
+
+    const requestParentFullscreenState = (active) => {
+        if (!isEmbedded) return false;
+        try {
+            window.parent.postMessage({
+                type: frameShellFullscreenMessageType,
+                active: Boolean(active),
+            }, window.location.origin);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+    const syncProviderSummary = (summary) => {
+        if (ui.totalProviders instanceof HTMLElement) {
+            ui.totalProviders.textContent = n(summary?.total_proveedores || 0, 0);
+        }
+        if (ui.totalProducts instanceof HTMLElement) {
+            ui.totalProducts.textContent = n(summary?.total_productos || 0, 0);
+        }
+    };
 
     const paginationMarkup = (meta) => {
         const current = Number(meta?.current_page || 1);
@@ -142,14 +262,78 @@ if (root) {
         }
     };
 
+    const providerWhatsappNumber = (row) => {
+        const digits = String(row?.telefono || '').replace(/\D+/g, '');
+        if (digits === '') return '';
+        if (digits.startsWith('00')) return digits.slice(2);
+        if (digits.startsWith('58')) return digits;
+        if (digits.startsWith('0') && digits.length === 11) return `58${digits.slice(1)}`;
+        if (digits.length === 10) return `58${digits}`;
+        return digits;
+    };
+
+    const providerWhatsappHref = (row) => {
+        const number = providerWhatsappNumber(row);
+        if (number === '') return '';
+        const providerName = String(row?.razon_social || 'proveedor').trim();
+        const message = `Hola *${providerName}*, te contactamos desde administracion para una consulta comercial.`;
+        return `https://wa.me/${encodeURIComponent(number)}?text=${encodeURIComponent(message)}`;
+    };
+
     const contactMarkup = (row) => {
         const chunks = [];
-        if (row.email) {
-            chunks.push(`<span class="proveedores-contact-chip"><i class="bi bi-envelope" aria-hidden="true"></i>${e(row.email)}</span>`);
+        const whatsappHref = providerWhatsappHref(row);
+        const phone = String(row?.telefono || '').trim();
+        const email = String(row?.email || '').trim();
+
+        if (whatsappHref !== '') {
+            chunks.push(`
+                <a
+                    class="proveedores-contact-chip proveedores-contact-link is-whatsapp"
+                    href="${e(whatsappHref)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Escribir por WhatsApp"
+                    aria-label="Escribir por WhatsApp"
+                >
+                    <i class="bi bi-whatsapp" aria-hidden="true"></i>
+                    <span>WhatsApp</span>
+                </a>
+            `);
         }
-        if (row.telefono) {
-            chunks.push(`<span class="proveedores-contact-chip"><i class="bi bi-telephone" aria-hidden="true"></i>${e(row.telefono)}</span>`);
+
+        if (phone !== '') {
+            chunks.push(`
+                <a
+                    class="proveedores-contact-chip proveedores-contact-link is-call"
+                    href="tel:${e(phone)}"
+                    target="_top"
+                    rel="noopener noreferrer"
+                    title="Llamar al proveedor"
+                    aria-label="Llamar al proveedor"
+                >
+                    <i class="bi bi-telephone-fill" aria-hidden="true"></i>
+                    <span>${e(phone)}</span>
+                </a>
+            `);
         }
+
+        if (email !== '') {
+            chunks.push(`
+                <a
+                    class="proveedores-contact-chip proveedores-contact-link is-email"
+                    href="mailto:${e(email)}"
+                    target="_top"
+                    rel="noopener noreferrer"
+                    title="Enviar correo"
+                    aria-label="Enviar correo"
+                >
+                    <i class="bi bi-envelope-fill" aria-hidden="true"></i>
+                    <span>${e(email)}</span>
+                </a>
+            `);
+        }
+
         if (!chunks.length) {
             return '<span class="text-muted">Sin contacto</span>';
         }
@@ -290,6 +474,7 @@ if (root) {
             state.rows = new Map(rows.map((row) => [Number(row.id), row]));
             renderTable(rows);
             renderCards(rows);
+            syncProviderSummary(payload.summary || {});
 
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = paginationMarkup(payload.pagination);
@@ -304,6 +489,188 @@ if (root) {
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = '';
             }
+            syncProviderSummary({});
+        }
+    };
+
+    const isScannerSearchDevice = () => {
+        const viewportWidth = Number(window.innerWidth || document.documentElement?.clientWidth || 0);
+        const viewportHeight = Number(window.innerHeight || document.documentElement?.clientHeight || 0);
+        const shortSide = Math.min(viewportWidth || 0, viewportHeight || 0);
+        const coarsePointer = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+        const touchPoints = Number(navigator.maxTouchPoints || navigator.msMaxTouchPoints || 0);
+        return (coarsePointer || touchPoints > 0) && shortSide > 0 && shortSide <= 1024;
+    };
+
+    const syncSearchScannerAvailability = () => {
+        const enabled = isScannerSearchDevice();
+        root.classList.toggle('is-search-scanner-enabled', enabled);
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.disabled = !enabled;
+            ui.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+    };
+
+    const setScannerStatus = (message, mode = 'info') => {
+        if (!(scanner.status instanceof HTMLElement)) return;
+        scanner.status.textContent = String(message || '');
+        scanner.status.classList.remove('is-error', 'is-success');
+        if (mode === 'error') {
+            scanner.status.classList.add('is-error');
+        }
+        if (mode === 'success') {
+            scanner.status.classList.add('is-success');
+        }
+    };
+
+    const playScannerBeep = (kind = 'ok') => {
+        playScannerSound(kind);
+    };
+
+    const stopScanner = () => {
+        scanner.active = false;
+        if (scanner.wrap instanceof HTMLElement) {
+            scanner.wrap.classList.remove('is-scanning');
+        }
+
+        if (scanner.timer) {
+            window.clearTimeout(scanner.timer);
+            scanner.timer = null;
+        }
+
+        if (scanner.stream) {
+            scanner.stream.getTracks().forEach((track) => track.stop());
+            scanner.stream = null;
+        }
+
+        if (scanner.video instanceof HTMLVideoElement) {
+            scanner.video.pause();
+            scanner.video.srcObject = null;
+        }
+    };
+
+    const initDetector = () => {
+        if (!('BarcodeDetector' in window)) {
+            scanner.detector = null;
+            return;
+        }
+
+        try {
+            scanner.detector = new window.BarcodeDetector({
+                formats: ['qr_code', 'code_128', 'code_39', 'code_93', 'codabar', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf', 'data_matrix', 'pdf417'],
+            });
+        } catch {
+            scanner.detector = new window.BarcodeDetector();
+        }
+    };
+
+    const fillCameraDevices = async () => {
+        if (!(scanner.camera instanceof HTMLSelectElement) || !navigator.mediaDevices?.enumerateDevices) return;
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cameras = devices.filter((device) => device.kind === 'videoinput');
+
+        if (!cameras.length) {
+            scanner.camera.innerHTML = '<option value="">Sin camaras disponibles</option>';
+            return;
+        }
+
+        scanner.camera.innerHTML = cameras.map((camera, index) => `
+            <option value="${e(camera.deviceId)}">${e(camera.label || `Camara ${index + 1}`)}</option>
+        `).join('');
+    };
+
+    const applyScannedValue = (value) => {
+        const scanned = String(value || '').trim();
+        if (!scanned) return;
+        playScannerBeep('ok');
+        if (scanner.targetInput instanceof HTMLInputElement) {
+            scanner.targetInput.value = scanned;
+            scanner.targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+            scanner.targetInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        setScannerStatus(`Codigo detectado: ${scanned}`, 'success');
+        notify('success', 'Codigo detectado correctamente.');
+        stopScanner();
+        scannerModal?.hide();
+    };
+
+    const scanFrameLoop = async () => {
+        if (!scanner.active || !scanner.detector || !(scanner.video instanceof HTMLVideoElement)) {
+            return;
+        }
+
+        try {
+            const results = await scanner.detector.detect(scanner.video);
+            if (Array.isArray(results) && results.length > 0) {
+                const code = String(results[0]?.rawValue || '').trim();
+                if (code) {
+                    applyScannedValue(code);
+                    return;
+                }
+            }
+        } catch {
+            // Ignore detect frame errors and keep scanning.
+        }
+
+        scanner.timer = window.setTimeout(scanFrameLoop, 260);
+    };
+
+    const startScanner = async () => {
+        if (!(scanner.video instanceof HTMLVideoElement) || !navigator.mediaDevices?.getUserMedia) {
+            setScannerStatus('Tu navegador no permite usar la camara desde esta vista.', 'error');
+            return;
+        }
+
+        stopScanner();
+        try {
+            const deviceId = String(scanner.camera?.value || '').trim();
+            const constraints = deviceId
+                ? { video: { deviceId: { exact: deviceId } }, audio: false }
+                : { video: { facingMode: 'environment' }, audio: false };
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            scanner.stream = stream;
+            scanner.video.srcObject = stream;
+            await scanner.video.play();
+            scanner.active = true;
+            if (scanner.wrap instanceof HTMLElement) {
+                scanner.wrap.classList.add('is-scanning');
+            }
+            setScannerStatus('Escaneando... apunta la camara al codigo del proveedor.');
+            scanFrameLoop();
+        } catch {
+            setScannerStatus('No se pudo iniciar la camara para escanear.', 'error');
+        }
+    };
+
+    const scanFileImage = async (file) => {
+        if (!('BarcodeDetector' in window)) {
+            setScannerStatus('Tu navegador no admite escaneo desde imagen.', 'error');
+            return;
+        }
+        initDetector();
+        if (!scanner.detector) {
+            setScannerStatus('No se pudo preparar el detector de codigos.', 'error');
+            return;
+        }
+
+        try {
+            const bitmap = await createImageBitmap(file);
+            const results = await scanner.detector.detect(bitmap);
+            bitmap.close?.();
+            if (!Array.isArray(results) || results.length === 0) {
+                setScannerStatus('No se detecto ningun codigo en la imagen seleccionada.', 'error');
+                return;
+            }
+
+            const code = String(results[0]?.rawValue || '').trim();
+            if (!code) {
+                setScannerStatus('No se detecto ningun codigo valido en la imagen.', 'error');
+                return;
+            }
+
+            applyScannedValue(code);
+        } catch {
+            setScannerStatus('No se pudo procesar la imagen seleccionada.', 'error');
         }
     };
 
@@ -413,15 +780,6 @@ if (root) {
                 const total = Number(proveedor.productos_total || rows.length || 0);
                 providerProducts.subtitle.textContent = `${rif !== '' ? `${rif} | ` : ''}${total} producto(s) asociado(s).`;
             }
-            if (providerProducts.summary instanceof HTMLElement) {
-                const principales = rows.filter((item) => Boolean(item.es_principal)).length;
-                const enBs = rows.filter((item) => String(item.moneda_proveedor || '').toUpperCase() === 'VES').length;
-                providerProducts.summary.innerHTML = `
-                    <div class="proveedor-products-stat"><small>Productos asociados</small><strong>${rows.length}</strong></div>
-                    <div class="proveedor-products-stat"><small>Principales</small><strong>${principales}</strong></div>
-                    <div class="proveedor-products-stat"><small>Precios en Bs</small><strong>${enBs}</strong></div>
-                `;
-            }
 
             renderProductsRows(rows);
         } catch {
@@ -444,9 +802,6 @@ if (root) {
         }
         if (providerProducts.subtitle instanceof HTMLElement) {
             providerProducts.subtitle.textContent = 'Consulta de precios y equivalencias en Bs.';
-        }
-        if (providerProducts.summary instanceof HTMLElement) {
-            providerProducts.summary.innerHTML = '';
         }
         setProductsLoading();
         productsModal?.show();
@@ -595,10 +950,13 @@ if (root) {
         const proveedorId = Number(id || 0);
         if (proveedorId <= 0) return;
 
-        const confirmed = await confirmAction(
-            'Eliminar proveedor',
-            'Si este proveedor tiene relacion con productos, primero debes desactivarlo o quitar esas relaciones.'
-        );
+        const row = state.rows.get(proveedorId) || null;
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar proveedor',
+            text: `Esta accion intentara eliminar ${String(row?.razon_social || 'el proveedor')} de forma permanente.`,
+            keyword: 'CONFIRMAR',
+            confirmButtonText: 'Eliminar',
+        });
         if (!confirmed) {
             return;
         }
@@ -613,6 +971,29 @@ if (root) {
                 },
             });
             const payload = await response.json().catch(() => ({}));
+            if (response.status === 409) {
+                const relations = Array.isArray(payload?.relations)
+                    ? payload.relations
+                        .map((relation) => String(relation?.label || '').trim())
+                        .filter((label) => label !== '')
+                    : [];
+                const relationDetail = relations.length
+                    ? `\n\nRelaciones detectadas:\n- ${relations.join('\n- ')}`
+                    : '';
+                if (!payload?.can_deactivate) {
+                    notify('error', `${String(payload?.message || 'No se pudo eliminar el proveedor.')}${relationDetail}`);
+                    return;
+                }
+
+                const deactivate = await confirmAction(
+                    'No se puede eliminar',
+                    `${String(payload?.message || 'El proveedor tiene relaciones activas.')}${relationDetail}\n\nSi lo deseas, puedes desactivarlo ahora mismo para mantener la integridad de los datos.`
+                );
+                if (deactivate) {
+                    await deactivateProveedor(proveedorId);
+                }
+                return;
+            }
             if (!response.ok || payload?.ok === false) {
                 notify('error', payload?.message || 'No se pudo eliminar el proveedor.');
                 return;
@@ -623,6 +1004,35 @@ if (root) {
             await loadList();
         } catch {
             notify('error', 'Error de conexion eliminando el proveedor.');
+        }
+    };
+
+    const deactivateProveedor = async (id) => {
+        const proveedorId = Number(id || 0);
+        if (proveedorId <= 0 || urls.deactivate === '') {
+            return;
+        }
+
+        try {
+            const response = await fetch(routeWithId(urls.deactivate, proveedorId), {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || payload?.ok === false) {
+                notify('error', payload?.message || 'No se pudo desactivar el proveedor.');
+                return;
+            }
+
+            notify('success', payload?.message || 'Proveedor desactivado.');
+            await loadOptions();
+            await loadList();
+        } catch {
+            notify('error', 'Error de conexion desactivando el proveedor.');
         }
     };
 
@@ -646,9 +1056,28 @@ if (root) {
             });
         }
 
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
         if (ui.create instanceof HTMLButtonElement) {
             ui.create.addEventListener('click', () => {
                 openCreateModal();
+            });
+        }
+
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.addEventListener('click', () => {
+                if (!scannerModal) return;
+                scanner.targetInput = ui.search instanceof HTMLInputElement ? ui.search : null;
+                scannerModal.show();
             });
         }
 
@@ -700,11 +1129,53 @@ if (root) {
             });
         }
 
+        if (scannerModalEl instanceof HTMLElement) {
+            scannerModalEl.addEventListener('shown.bs.modal', async () => {
+                initDetector();
+                await fillCameraDevices();
+                await startScanner();
+            });
+
+            scannerModalEl.addEventListener('hidden.bs.modal', () => {
+                stopScanner();
+                if (scanner.file instanceof HTMLInputElement) {
+                    scanner.file.value = '';
+                }
+            });
+        }
+
+        if (scanner.start instanceof HTMLButtonElement) {
+            scanner.start.addEventListener('click', () => {
+                startScanner();
+            });
+        }
+
+        if (scanner.stop instanceof HTMLButtonElement) {
+            scanner.stop.addEventListener('click', () => {
+                stopScanner();
+                setScannerStatus('Escaneo detenido. Puedes volver a iniciar cuando quieras.');
+            });
+        }
+
+        if (scanner.camera instanceof HTMLSelectElement) {
+            scanner.camera.addEventListener('change', () => {
+                if (scanner.active) {
+                    startScanner();
+                }
+            });
+        }
+
+        if (scanner.file instanceof HTMLInputElement) {
+            scanner.file.addEventListener('change', async () => {
+                const file = scanner.file?.files?.[0];
+                if (!file) return;
+                await scanFileImage(file);
+                scanner.file.value = '';
+            });
+        }
+
         if (productsModalEl instanceof HTMLElement) {
             productsModalEl.addEventListener('hidden.bs.modal', () => {
-                if (providerProducts.summary instanceof HTMLElement) {
-                    providerProducts.summary.innerHTML = '';
-                }
                 if (providerProducts.tbody instanceof HTMLElement) {
                     providerProducts.tbody.innerHTML = '<tr><td colspan="6" class="py-4 text-muted">Selecciona un proveedor para visualizar sus productos.</td></tr>';
                 }
@@ -713,6 +1184,25 @@ if (root) {
                 }
             });
         }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!state.fullscreen) return;
+            if (isEmbedded) {
+                void requestParentFullscreenState(false);
+                return;
+            }
+            setFullscreenState(false, { applyLocal: true });
+        });
+
+        window.addEventListener('resize', syncSearchScannerAvailability);
+        window.addEventListener('orientationchange', syncSearchScannerAvailability);
     };
 
     const initTooltips = () => {
@@ -723,9 +1213,16 @@ if (root) {
     };
 
     initTooltips();
+    syncFullscreenButton();
+    syncSearchScannerAvailability();
     bindEvents();
     loadOptions()
         .finally(() => {
             loadList();
         });
-}
+};
+
+initProveedoresModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initProveedoresModule(event?.detail?.container || document);
+});

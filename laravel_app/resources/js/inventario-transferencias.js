@@ -1,8 +1,19 @@
 ﻿import { playScannerSound } from './scanner-sound';
 
-const root = document.getElementById('transferencias-app');
+import {
+    configureQuantityInput,
+    formatQuantityNumber,
+} from './inventory-number-format';
 
-if (root) {
+const initTransferenciasModule = (scope = document) => {
+    const root = scope.querySelector('#transferencias-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'transferencias-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const urls = {
         list: String(root.dataset.listUrl || ''),
@@ -14,11 +25,17 @@ if (root) {
 
     const ui = {
         search: root.querySelector('.js-transfer-search'),
+        searchScanner: root.querySelector('.js-transfer-search-scanner'),
         refresh: root.querySelector('.js-transfer-refresh'),
+        fullscreen: root.querySelector('.js-transfer-fullscreen'),
         create: root.querySelector('.js-transfer-create'),
         tbody: root.querySelector('.js-transfer-tbody'),
         mobileCards: root.querySelector('.js-transfer-mobile-cards'),
         pagination: root.querySelector('.js-transfer-pagination'),
+        totalTransferencias: root.querySelector('.js-transfer-kpi-total'),
+        pendientes: root.querySelector('.js-transfer-kpi-pendientes'),
+        completadas: root.querySelector('.js-transfer-kpi-completadas'),
+        rechazadas: root.querySelector('.js-transfer-kpi-rechazadas'),
     };
 
     const modalEl = document.getElementById('transferenciaModal');
@@ -67,6 +84,7 @@ if (root) {
         stream: null,
         detector: null,
         timer: null,
+        target: 'producto',
     };
 
     const state = {
@@ -74,6 +92,7 @@ if (root) {
         search: '',
         requestToken: 0,
         searchTimeout: null,
+        fullscreen: false,
         rows: new Map(),
         options: {
             estados: [],
@@ -84,6 +103,7 @@ if (root) {
         selectedProductId: 0,
         pickerOpen: false,
     };
+    const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
     const alerts = () => window.BISAlerts || null;
     const notify = (type, message) => {
@@ -94,21 +114,38 @@ if (root) {
         }
     };
 
-    const confirmAction = async (title, text) => {
+    const confirmWithKeyword = async ({
+        title,
+        text,
+        keyword = 'CONFIRMAR',
+        confirmButtonText = 'Eliminar',
+    }) => {
         const alertApi = alerts();
         if (!alertApi?.confirm) {
             return false;
         }
+
         const result = await alertApi.confirm({
             icon: 'warning',
             title,
             text,
+            input: 'text',
+            inputLabel: `Escribe ${keyword} para continuar`,
+            inputPlaceholder: keyword,
             showCancelButton: true,
-            confirmButtonText: 'Si, continuar',
+            confirmButtonText,
             cancelButtonText: 'Cancelar',
-            confirmButtonColor: '#111827',
-            cancelButtonColor: '#6b7280',
+            confirmButtonColor: '#b91c1c',
+            cancelButtonColor: '#64748b',
+            preConfirm: (value) => {
+                if (String(value || '').trim() !== keyword) {
+                    alertApi.showValidationMessage?.(`Debes escribir ${keyword} exactamente para continuar.`);
+                    return false;
+                }
+                return true;
+            },
         });
+
         return Boolean(result?.isConfirmed);
     };
 
@@ -121,20 +158,71 @@ if (root) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
+    const n = (value, decimals = 0) => Number(value || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+
+    const syncFullscreenButton = () => {
+        if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = ui.fullscreen.querySelector('i');
+        ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+        ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const syncLocalFullscreen = () => {
+        document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+        document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+        root.classList.toggle('is-view-fullscreen', state.fullscreen);
+    };
+
+    const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+        state.fullscreen = Boolean(active);
+        syncFullscreenButton();
+        if (applyLocal) {
+            syncLocalFullscreen();
+        }
+    };
+
+    const requestParentFullscreenState = (active) => {
+        if (!isEmbedded) return false;
+        try {
+            window.parent.postMessage({
+                type: frameShellFullscreenMessageType,
+                active: Boolean(active),
+            }, window.location.origin);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+    const syncTransferSummary = (summary = {}) => {
+        const iniciadas = Number(summary?.iniciadas || 0);
+        const enTransito = Number(summary?.en_transito || 0);
+        if (ui.totalTransferencias instanceof HTMLElement) {
+            ui.totalTransferencias.textContent = n(summary?.total_transferencias || 0, 0);
+        }
+        if (ui.pendientes instanceof HTMLElement) {
+            ui.pendientes.textContent = n(iniciadas + enTransito, 0);
+        }
+        if (ui.completadas instanceof HTMLElement) {
+            ui.completadas.textContent = n(summary?.completadas || 0, 0);
+        }
+        if (ui.rechazadas instanceof HTMLElement) {
+            ui.rechazadas.textContent = n(summary?.rechazadas || 0, 0);
+        }
+    };
+
     const toNumber = (value, fallback = 0) => {
         const parsed = Number.parseFloat(String(value ?? '').replace(',', '.'));
         return Number.isFinite(parsed) ? parsed : fallback;
-    };
-
-    const formatDecimal = (value, decimals = 4, locale = false) => {
-        const safe = Number.isFinite(Number(value)) ? Number(value) : 0;
-        if (!locale) {
-            return safe.toFixed(decimals);
-        }
-        return safe.toLocaleString('es-VE', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-        });
     };
 
     const normalizeCurrency = (value) => {
@@ -149,6 +237,15 @@ if (root) {
         .trim()
         .toLowerCase()
         .replace(/\s+/g, '');
+
+    const currentProduct = () => state.productsById.get(Number(state.selectedProductId || 0)) || null;
+
+    const syncQuantityField = (product = null, defaultValue = null) => {
+        configureQuantityInput(form.cantidad, product?.unidad || currentProduct()?.unidad || 'UND', {
+            min: '0',
+            defaultValue,
+        });
+    };
 
     const nowInputValue = () => {
         const now = new Date();
@@ -314,6 +411,7 @@ if (root) {
 
             const rows = Array.isArray(payload.rows) ? payload.rows : [];
             state.rows = new Map(rows.map((row) => [Number(row.id), row]));
+            syncTransferSummary(payload.summary || {});
             renderTable(rows);
             renderCards(rows);
 
@@ -330,6 +428,7 @@ if (root) {
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = '';
             }
+            syncTransferSummary({});
         }
     };
 
@@ -461,6 +560,7 @@ if (root) {
             form.productoSelected.textContent = 'Sin producto seleccionado.';
         }
         setQuantityUnit(null);
+        syncQuantityField(null, 1);
     };
 
     const selectProduct = (product) => {
@@ -481,6 +581,7 @@ if (root) {
             form.productoSelected.textContent = productDetailLabel(product);
         }
         setQuantityUnit(product);
+        syncQuantityField(product);
     };
 
     const productOptionMarkup = (row) => {
@@ -613,9 +714,6 @@ if (root) {
         if (form.estado instanceof HTMLSelectElement) {
             form.estado.value = 'iniciada';
         }
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = '1.0000';
-        }
         if (form.referencia instanceof HTMLInputElement) {
             form.referencia.value = '';
         }
@@ -674,9 +772,6 @@ if (root) {
         if (form.estado instanceof HTMLSelectElement) {
             form.estado.value = String(row.estado || 'iniciada');
         }
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = formatDecimal(toNumber(row.cantidad, 0), 4);
-        }
         if (form.referencia instanceof HTMLInputElement) {
             form.referencia.value = String(row.referencia || '');
         }
@@ -699,6 +794,7 @@ if (root) {
             codigo_qr: null,
         };
         selectProduct(product);
+        syncQuantityField(product, row.cantidad || 0);
         updateEstadoHelp();
         closeProductResults();
         modal?.show();
@@ -711,7 +807,7 @@ if (root) {
         data.append('almacen_origen_id', String(form.origen?.value || ''));
         data.append('almacen_destino_id', String(form.destino?.value || ''));
         data.append('producto_id', String(form.productoId?.value || ''));
-        data.append('cantidad', formatDecimal(Math.abs(toNumber(form.cantidad?.value, 0)), 4));
+        data.append('cantidad', formatQuantityNumber(Math.abs(toNumber(form.cantidad?.value, 0)), currentProduct()?.unidad || 'UND', false));
         data.append('referencia', String(form.referencia?.value || '').trim());
         return data;
     };
@@ -775,22 +871,29 @@ if (root) {
             return;
         }
 
-        const confirmed = await confirmAction(
-            'Eliminar transferencia',
-            'Si esta completada, se revertiran automaticamente los cambios de stock.'
-        );
+        const row = state.rows.get(transferId);
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar transferencia',
+            text: `Si esta completada, se revertiran los cambios de stock de ${row?.producto_nombre || 'este producto'}.`,
+            confirmButtonText: 'Eliminar',
+        });
         if (!confirmed) {
             return;
         }
 
+        const body = new FormData();
+        body.append('_method', 'DELETE');
+        body.append('confirmation', 'CONFIRMAR');
+
         try {
             const response = await fetch(routeWithId(urls.destroy, transferId), {
-                method: 'DELETE',
+                method: 'POST',
                 headers: {
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
+                body,
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload?.ok === false) {
@@ -819,7 +922,27 @@ if (root) {
         'data_matrix',
         'pdf417',
     ];
-    const isMobileScannerView = () => window.matchMedia('(max-width: 767.98px)').matches;
+    const isTouchTabletOrPhone = () => {
+        const viewportWidth = Number(window.innerWidth || document.documentElement?.clientWidth || 0);
+        const viewportHeight = Number(window.innerHeight || document.documentElement?.clientHeight || 0);
+        const shortSide = Math.min(viewportWidth || 0, viewportHeight || 0);
+        const coarsePointer = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+        const touchPoints = Number(navigator.maxTouchPoints || navigator.msMaxTouchPoints || 0);
+        return (coarsePointer || touchPoints > 0) && shortSide > 0 && shortSide <= 1024;
+    };
+    const isMobileScannerView = () => isTouchTabletOrPhone();
+    const isScannerSearchDevice = () => isTouchTabletOrPhone();
+
+    const syncSearchScannerAvailability = () => {
+        const enabled = isScannerSearchDevice();
+        root.classList.toggle('is-search-scanner-enabled', enabled);
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.disabled = !enabled;
+            ui.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+    };
+
+    const scannerTargetLabel = () => scanner.target === 'search' ? 'busqueda de transferencias' : 'selector de producto';
 
     const setScannerStatus = (message, mode = 'info') => {
         if (!(scanner.status instanceof HTMLElement)) return;
@@ -892,6 +1015,19 @@ if (root) {
         if (!scanned) return;
         playScannerBeep('ok');
 
+        if (scanner.target === 'search') {
+            if (ui.search instanceof HTMLInputElement) {
+                ui.search.value = scanned;
+                ui.search.dispatchEvent(new Event('input', { bubbles: true }));
+                ui.search.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            notify('success', 'Codigo detectado para la busqueda de transferencias.');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}`, 'success');
+            stopScanner();
+            scannerModal?.hide();
+            return;
+        }
+
         if (form.productoSearch instanceof HTMLInputElement) {
             form.productoSearch.value = scanned;
         }
@@ -901,12 +1037,12 @@ if (root) {
             selectProduct(directProduct);
             closeProductResults();
             notify('success', 'Producto localizado por codigo.');
-            setScannerStatus(`Codigo detectado: ${scanned}`, 'success');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}`, 'success');
         } else {
             const filtered = filterProducts(scanned);
             renderProductResults(filtered);
             notify('warning', 'Codigo detectado. Selecciona el producto de la lista sugerida.');
-            setScannerStatus(`Codigo detectado: ${scanned}. Selecciona el producto sugerido.`, 'success');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}. Selecciona el producto sugerido.`, 'success');
         }
 
         stopScanner();
@@ -1034,9 +1170,29 @@ if (root) {
             });
         }
 
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
         if (ui.create instanceof HTMLButtonElement) {
             ui.create.addEventListener('click', () => {
                 openCreateModal();
+            });
+        }
+
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.addEventListener('click', () => {
+                if (!scannerModal || ui.searchScanner?.disabled) return;
+                scanner.target = 'search';
+                setScannerStatus('Escaneo activo para busqueda de transferencias.');
+                scannerModal.show();
             });
         }
 
@@ -1149,6 +1305,8 @@ if (root) {
 
         if (form.openScanner instanceof HTMLButtonElement) {
             form.openScanner.addEventListener('click', () => {
+                scanner.target = 'producto';
+                setScannerStatus('Escaneo activo para selector de producto.');
                 scannerModal?.show();
             });
         }
@@ -1205,6 +1363,25 @@ if (root) {
                 stopScanner();
             });
         }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!state.fullscreen) return;
+            if (isEmbedded) {
+                void requestParentFullscreenState(false);
+                return;
+            }
+            setFullscreenState(false, { applyLocal: true });
+        });
+
+        window.addEventListener('resize', syncSearchScannerAvailability);
+        window.addEventListener('orientationchange', syncSearchScannerAvailability);
     };
 
     const initTooltips = () => {
@@ -1215,6 +1392,8 @@ if (root) {
     };
 
     initTooltips();
+    syncFullscreenButton();
+    syncSearchScannerAvailability();
     bindEvents();
     loadOptions()
         .catch(() => {
@@ -1223,5 +1402,10 @@ if (root) {
         .finally(() => {
             loadList();
         });
-}
+};
+
+initTransferenciasModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initTransferenciasModule(event?.detail?.container || document);
+});
 

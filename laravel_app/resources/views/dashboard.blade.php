@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -15,5 +15,11 @@
     </div>
 </section>
 
-<div id="dashboard-root" data-user-name="{{ auth()->user()->name }}"></div>
+<div
+    id="dashboard-root"
+    data-user-name="{{ auth()->user()->name }}"
+    data-pos-admin-requests-url="{{ route('dashboard.pos-admin-requests.index') }}"
+    data-pos-admin-request-approve-template="{{ route('dashboard.pos-admin-requests.approve', ['posAdminRequest' => '__id__']) }}"
+    data-pos-admin-request-reject-template="{{ route('dashboard.pos-admin-requests.reject', ['posAdminRequest' => '__id__']) }}"
+></div>
 @endsection

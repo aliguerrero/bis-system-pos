@@ -1,9 +1,12 @@
 import QRCode from 'qrcode';
 import { playScannerSound } from './scanner-sound';
 
-const root = document.getElementById('remote-scanner-app');
-
-if (root) {
+const initLectorRemotoModule = (scope = document) => {
+    const root = scope.querySelector('#remote-scanner-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const normalizeAppUrl = (rawUrl) => {
         const value = String(rawUrl || '').trim();
@@ -34,24 +37,35 @@ if (root) {
         urls[key] = normalizeAppUrl(urls[key]);
     });
 
+    const queryAll = (selector) => Array.from(root.querySelectorAll(selector));
+
     const ui = {
         modeSwitch: root.querySelector('.js-remote-mode-switch'),
         modeButtons: Array.from(root.querySelectorAll('.js-remote-mode-btn')),
         equipoSelect: root.querySelector('.js-remote-equipo-select'),
-        refreshEquipos: root.querySelector('.js-remote-refresh-equipos'),
-        createSession: root.querySelector('.js-remote-create-session'),
-        closeSession: root.querySelector('.js-remote-close-session'),
-        sessionStatus: root.querySelector('.js-remote-session-status'),
+        refreshEquipos: queryAll('.js-remote-refresh-equipos'),
+        createSession: queryAll('.js-remote-create-session'),
+        closeSession: queryAll('.js-remote-close-session'),
+        openPairCenter: queryAll('.js-remote-open-pair-center'),
+        openReader: queryAll('.js-remote-open-reader'),
+        pairCenterModal: root.querySelector('#remotePairCenterModal'),
+        readerModal: root.querySelector('#remoteReaderModal'),
+        sessionStatus: queryAll('.js-remote-session-status'),
+        sessionStatusSummary: queryAll('.js-remote-session-status-summary'),
         pairCode: root.querySelector('.js-remote-pair-code'),
         pairExpire: root.querySelector('.js-remote-pair-expire'),
         pairUrl: root.querySelector('.js-remote-pair-url'),
         pairQr: root.querySelector('.js-remote-pair-qr'),
-        copyLink: root.querySelector('.js-remote-copy-link'),
-        linkedDevice: root.querySelector('.js-remote-linked-device'),
-        heartbeatLabel: root.querySelector('.js-remote-heartbeat-label'),
+        copyLink: queryAll('.js-remote-copy-link'),
+        linkedDevice: queryAll('.js-remote-linked-device'),
+        linkedDeviceSummary: queryAll('.js-remote-linked-device-summary'),
+        heartbeatLabel: queryAll('.js-remote-heartbeat-label'),
+        heartbeatSummary: queryAll('.js-remote-heartbeat-summary'),
         eventsList: root.querySelector('.js-remote-events-list'),
-        eventsCount: root.querySelector('.js-remote-events-count'),
-        mobileStatus: root.querySelector('.js-remote-mobile-status'),
+        eventsCount: queryAll('.js-remote-events-count'),
+        eventsCountSummary: queryAll('.js-remote-events-count-summary'),
+        equipoLabel: queryAll('.js-remote-equipo-label'),
+        mobileStatus: queryAll('.js-remote-mobile-status'),
         mobileToken: root.querySelector('.js-remote-enlace-token'),
         mobileScanQr: root.querySelector('.js-remote-scan-link-qr'),
         manualToggle: root.querySelector('.js-remote-manual-toggle'),
@@ -82,6 +96,9 @@ if (root) {
         initialCode: String(root.dataset.initialCodigo || '').trim(),
         heartbeatTimeout: Math.max(30, Number.parseInt(String(root.dataset.heartbeatTimeout || '90'), 10) || 90),
         currentEquipoId: Number.parseInt(String(root.dataset.defaultEquipoId || '0'), 10) || 0,
+        currentEquipoCode: String(root.dataset.defaultEquipoCodigo || '').trim(),
+        currentEquipoName: String(root.dataset.defaultEquipoNombre || '').trim(),
+        currentEquipoLabel: String(root.dataset.defaultEquipoLabel || '').trim(),
         statusTimer: null,
         statusBusy: false,
         fullscreenRetryBound: false,
@@ -116,6 +133,85 @@ if (root) {
             heartbeatGraceUntil: 0,
             scans: [],
         },
+    };
+
+    const uiElements = (targets) => {
+        if (Array.isArray(targets)) {
+            return targets.filter((target) => target instanceof HTMLElement);
+        }
+        return targets instanceof HTMLElement ? [targets] : [];
+    };
+
+    const setTextContent = (targets, text) => {
+        uiElements(targets).forEach((element) => {
+            element.textContent = text;
+        });
+    };
+
+    const modalApi = () => window.bootstrap?.Modal || null;
+
+    const getPairCenterModal = () => {
+        if (!(ui.pairCenterModal instanceof HTMLElement)) return null;
+        const Modal = modalApi();
+        return Modal?.getOrCreateInstance(ui.pairCenterModal);
+    };
+
+    const getReaderModal = () => {
+        if (!(ui.readerModal instanceof HTMLElement)) return null;
+        const Modal = modalApi();
+        return Modal?.getOrCreateInstance(ui.readerModal, {
+            backdrop: 'static',
+            keyboard: false,
+        });
+    };
+
+    const showPairCenterModal = () => {
+        getPairCenterModal()?.show();
+    };
+
+    const cleanupReaderInlineMode = () => {
+        if (!(ui.readerModal instanceof HTMLElement)) return;
+        ui.readerModal.classList.remove('is-mobile-inline-reader', 'show');
+        ui.readerModal.style.removeProperty('display');
+        ui.readerModal.setAttribute('aria-hidden', 'true');
+        ui.readerModal.removeAttribute('aria-modal');
+        ui.readerModal.removeAttribute('role');
+    };
+
+    const showReaderInlineMode = () => {
+        if (!(ui.readerModal instanceof HTMLElement)) return;
+        ui.readerModal.classList.add('is-mobile-inline-reader', 'show');
+        ui.readerModal.style.display = 'block';
+        ui.readerModal.removeAttribute('aria-hidden');
+        ui.readerModal.setAttribute('aria-modal', 'true');
+        ui.readerModal.setAttribute('role', 'dialog');
+        document.body?.classList.remove('modal-open');
+        document.body?.style.removeProperty('overflow');
+        document.body?.style.removeProperty('padding-right');
+        document.querySelectorAll('.modal-backdrop').forEach((node) => node.remove());
+    };
+
+    const showReaderModal = () => {
+        if (state.mobileMode) {
+            showReaderInlineMode();
+            return;
+        }
+        getReaderModal()?.show();
+    };
+
+    const hideReaderModal = () => {
+        if (state.mobileMode) {
+            cleanupReaderInlineMode();
+            return;
+        }
+        getReaderModal()?.hide();
+    };
+
+    const syncEquipoLabel = () => {
+        const fallbackLabel = state.currentEquipoLabel !== ''
+            ? state.currentEquipoLabel
+            : 'Equipo no resuelto';
+        setTextContent(ui.equipoLabel, fallbackLabel);
     };
 
     const alertApi = () => window.BISAlerts || null;
@@ -173,6 +269,22 @@ if (root) {
         return /(iphone|ipad|android|mobile)/.test(ua);
     };
 
+    const touchLike = () => {
+        if (Number(navigator.maxTouchPoints || 0) > 0) return true;
+        if (window.matchMedia('(pointer: coarse)').matches) return true;
+        if (window.matchMedia('(any-pointer: coarse)').matches) return true;
+        return false;
+    };
+
+    const shouldUseReaderFullscreen = () => state.mobileMode || (mobileLike() && touchLike());
+
+    const shouldRequestNativeFullscreen = () => !state.mobileMode && mobileLike() && touchLike();
+
+    const canRequestNativeFullscreen = () => {
+        const target = document.documentElement;
+        return Boolean(target && typeof target.requestFullscreen === 'function');
+    };
+
     const setUiModeButtons = (mode) => {
         if (!Array.isArray(ui.modeButtons)) return;
         ui.modeButtons.forEach((button) => {
@@ -197,13 +309,22 @@ if (root) {
     };
 
     const applyReaderFullscreen = (enabled) => {
-        document.body?.classList.toggle('app-body-remote-mobile', Boolean(enabled));
+        if (!enabled) {
+            document.body?.classList.remove('app-body-remote-mobile');
+            return;
+        }
+        if (!shouldUseReaderFullscreen()) {
+            return;
+        }
+        document.body?.classList.add('app-body-remote-mobile');
     };
 
     const requestNativeFullscreen = async () => {
+        if (!shouldRequestNativeFullscreen() || !canRequestNativeFullscreen()) {
+            return false;
+        }
         if (document.fullscreenElement) return true;
         const target = document.documentElement;
-        if (!target || typeof target.requestFullscreen !== 'function') return false;
         try {
             await target.requestFullscreen({ navigationUI: 'hide' });
             return true;
@@ -227,7 +348,7 @@ if (root) {
     };
 
     const scheduleNativeFullscreenRetry = () => {
-        if (state.fullscreenRetryBound || state.uiMode !== 'mobile') return;
+        if (state.fullscreenRetryBound || state.uiMode !== 'mobile' || !shouldRequestNativeFullscreen() || !canRequestNativeFullscreen()) return;
         state.fullscreenRetryBound = true;
         state.fullscreenRetryHandler = async () => {
             if (state.uiMode !== 'mobile') return;
@@ -272,6 +393,26 @@ if (root) {
         }
     };
 
+    const buildEquipoLabel = (equipo = null) => {
+        const code = String(equipo?.codigo || state.currentEquipoCode || '').trim();
+        const name = String(equipo?.nombre || state.currentEquipoName || '').trim();
+        const parts = [];
+        if (code !== '') parts.push(code);
+        if (name !== '') parts.push(name);
+        return parts.join(' | ');
+    };
+
+    const syncCurrentEquipo = (equipo = null) => {
+        const nextId = Number.parseInt(String(equipo?.id || state.currentEquipoId || '0'), 10) || 0;
+        if (nextId > 0) {
+            state.currentEquipoId = nextId;
+        }
+        state.currentEquipoCode = String(equipo?.codigo || state.currentEquipoCode || '').trim();
+        state.currentEquipoName = String(equipo?.nombre || state.currentEquipoName || '').trim();
+        state.currentEquipoLabel = buildEquipoLabel(equipo);
+        syncEquipoLabel();
+    };
+
     const getEquipoIdFromStorage = () => {
         try {
             const raw = String(window.localStorage.getItem(STORAGE.equipoId) || '').trim();
@@ -285,6 +426,7 @@ if (root) {
     const setEquipoId = (equipoId) => {
         const id = Number.parseInt(String(equipoId || '0'), 10);
         state.currentEquipoId = Number.isFinite(id) && id > 0 ? id : 0;
+        syncCurrentEquipo();
 
         try {
             if (state.currentEquipoId > 0) {
@@ -418,26 +560,29 @@ if (root) {
     };
 
     const renderDesktopStatus = (session) => {
-        if (!(ui.sessionStatus instanceof HTMLElement)) return;
         const status = String(session?.estado || '').trim().toLowerCase();
-        ui.sessionStatus.classList.remove('is-warning', 'is-success', 'is-danger');
+        let label = 'Sin enlace';
+        let badgeClass = 'is-danger';
         if (status === 'conectado') {
-            ui.sessionStatus.textContent = 'Conectado';
-            ui.sessionStatus.classList.add('is-success');
+            label = 'Conectado';
+            badgeClass = 'is-success';
         } else if (status === 'pendiente') {
-            ui.sessionStatus.textContent = 'En espera';
-            ui.sessionStatus.classList.add('is-warning');
-        } else {
-            ui.sessionStatus.textContent = 'Sin enlace';
-            ui.sessionStatus.classList.add('is-danger');
+            label = 'En espera';
+            badgeClass = 'is-warning';
         }
+
+        uiElements(ui.sessionStatus).forEach((element) => {
+            element.classList.remove('is-warning', 'is-success', 'is-danger');
+            element.textContent = label;
+            element.classList.add(badgeClass);
+        });
+        setTextContent(ui.sessionStatusSummary, label);
     };
 
     const renderEvents = (events) => {
         const rows = Array.isArray(events) ? events : [];
-        if (ui.eventsCount instanceof HTMLElement) {
-            ui.eventsCount.textContent = `${rows.length} eventos`;
-        }
+        setTextContent(ui.eventsCount, `${rows.length} eventos`);
+        setTextContent(ui.eventsCountSummary, `${rows.length} eventos`);
         if (!(ui.eventsList instanceof HTMLElement)) return;
 
         if (!rows.length) {
@@ -506,19 +651,23 @@ if (root) {
     };
 
     const renderHeartbeat = (session) => {
-        if (!(ui.heartbeatLabel instanceof HTMLElement)) return;
+        let text = 'Heartbeat: sin datos';
         if (!session || !session.ultimo_heartbeat_en) {
-            ui.heartbeatLabel.textContent = 'Heartbeat: sin datos';
+            setTextContent(ui.heartbeatLabel, text);
+            setTextContent(ui.heartbeatSummary, text);
             return;
         }
         const lag = Number(session.heartbeat_lag_seconds || 0);
-        ui.heartbeatLabel.textContent = `Heartbeat: hace ${Math.max(0, lag)}s`;
+        text = `Heartbeat: hace ${Math.max(0, lag)}s`;
+        setTextContent(ui.heartbeatLabel, text);
+        setTextContent(ui.heartbeatSummary, text);
     };
 
     const renderLinkedDevice = (session) => {
-        if (!(ui.linkedDevice instanceof HTMLElement)) return;
         const label = String(session?.lector_dispositivo || '').trim();
-        ui.linkedDevice.textContent = label !== '' ? label : 'Sin lector conectado';
+        const text = label !== '' ? label : 'Sin lector conectado';
+        setTextContent(ui.linkedDevice, text);
+        setTextContent(ui.linkedDeviceSummary, text);
     };
 
     const loadEquipos = async () => {
@@ -527,27 +676,22 @@ if (root) {
             const payload = await fetchJson(urls.equipos);
             const rows = Array.isArray(payload?.equipos) ? payload.equipos : [];
             const currentId = Number(payload?.equipo_actual?.id || 0);
+            const remembered = getEquipoIdFromStorage();
+            const currentEquipo = payload?.equipo_actual
+                || rows.find((row) => Number(row?.id || 0) === currentId)
+                || rows.find((row) => Number(row?.id || 0) === state.currentEquipoId)
+                || rows.find((row) => Number(row?.id || 0) === remembered)
+                || null;
 
-            if (ui.equipoSelect instanceof HTMLSelectElement) {
-                ui.equipoSelect.innerHTML = '<option value="">Selecciona un equipo</option>';
-                rows.forEach((row) => {
-                    const opt = document.createElement('option');
-                    opt.value = String(Number(row?.id || 0));
-                    const code = String(row?.codigo || '').trim();
-                    const name = String(row?.nombre || '').trim();
-                    const last = String(row?.ultimo_acceso_at || '').trim();
-                    opt.textContent = `${code} | ${name}${last !== '' ? ` | ${last}` : ''}`;
-                    ui.equipoSelect.appendChild(opt);
-                });
+            if (currentEquipo) {
+                syncCurrentEquipo(currentEquipo);
+            } else {
+                syncCurrentEquipo();
             }
 
-            const remembered = getEquipoIdFromStorage();
-            const pickId = remembered || state.currentEquipoId || currentId || 0;
+            const pickId = Number(currentEquipo?.id || state.currentEquipoId || remembered || currentId || 0);
             if (pickId > 0) {
                 setEquipoId(pickId);
-                if (ui.equipoSelect instanceof HTMLSelectElement) {
-                    ui.equipoSelect.value = String(pickId);
-                }
             }
         } catch (error) {
             toast('error', error instanceof Error ? error.message : 'No se pudieron cargar los equipos.');
@@ -568,6 +712,9 @@ if (root) {
                 params.set('equipo_id', String(equipoId));
             }
             const payload = await fetchJson(`${urls.status}?${params.toString()}`);
+            if (payload?.equipo) {
+                syncCurrentEquipo(payload.equipo);
+            }
             const session = payload?.session || null;
             state.activeSession = session;
             renderDesktopStatus(session);
@@ -610,11 +757,9 @@ if (root) {
     };
 
     const createSession = async () => {
-        const equipoId = ui.equipoSelect instanceof HTMLSelectElement
-            ? Number(ui.equipoSelect.value || 0)
-            : 0;
+        const equipoId = Number(state.currentEquipoId || getEquipoIdFromStorage() || root.dataset.defaultEquipoId || 0);
         if (equipoId <= 0) {
-            toast('warning', 'Selecciona un equipo para generar el enlace.');
+            toast('warning', 'No se pudo resolver el equipo actual para generar el enlace.');
             return;
         }
 
@@ -628,6 +773,7 @@ if (root) {
             });
 
             setEquipoId(equipoId);
+            syncCurrentEquipo();
             renderDesktopStatus(payload?.session || null);
             renderLinkedDevice(payload?.session || null);
             renderHeartbeat(payload?.session || null);
@@ -680,16 +826,17 @@ if (root) {
     };
 
     const setMobileStatus = (status, mode = 'danger') => {
-        if (!(ui.mobileStatus instanceof HTMLElement)) return;
-        ui.mobileStatus.textContent = status;
-        ui.mobileStatus.classList.remove('is-danger', 'is-warning', 'is-success');
-        if (mode === 'success') {
-            ui.mobileStatus.classList.add('is-success');
-        } else if (mode === 'warning') {
-            ui.mobileStatus.classList.add('is-warning');
-        } else {
-            ui.mobileStatus.classList.add('is-danger');
-        }
+        uiElements(ui.mobileStatus).forEach((element) => {
+            element.textContent = status;
+            element.classList.remove('is-danger', 'is-warning', 'is-success');
+            if (mode === 'success') {
+                element.classList.add('is-success');
+            } else if (mode === 'warning') {
+                element.classList.add('is-warning');
+            } else {
+                element.classList.add('is-danger');
+            }
+        });
     };
 
     const renderMobileScans = () => {
@@ -1067,7 +1214,7 @@ if (root) {
                 },
             });
             state.mobile.heartbeatFailures = 0;
-            if (ui.mobileStatus instanceof HTMLElement && ui.mobileStatus.classList.contains('is-warning')) {
+            if (uiElements(ui.mobileStatus).some((element) => element.classList.contains('is-warning'))) {
                 setMobileStatus('Conectado', 'success');
             }
         } catch (error) {
@@ -1208,6 +1355,7 @@ if (root) {
             stopScanner();
         }
         if (state.mobileMode) {
+            hideReaderModal();
             applyReaderFullscreen(false);
             clearNativeFullscreenRetry();
             await exitNativeFullscreen();
@@ -1237,7 +1385,10 @@ if (root) {
         if (nextMode === 'desktop') {
             if (state.mobile.connected) {
                 await disconnectMobile();
+            } else {
+                stopScanner();
             }
+            hideReaderModal();
             applyReaderFullscreen(false);
             clearNativeFullscreenRetry();
             await exitNativeFullscreen();
@@ -1249,11 +1400,14 @@ if (root) {
             return;
         }
 
-        applyReaderFullscreen(true);
-        window.setTimeout(() => {
-            requestNativeFullscreen();
-            scheduleNativeFullscreenRetry();
-        }, 120);
+        showReaderModal();
+        if (shouldUseReaderFullscreen()) {
+            applyReaderFullscreen(true);
+            window.setTimeout(() => {
+                requestNativeFullscreen();
+                scheduleNativeFullscreenRetry();
+            }, 120);
+        }
         if (window.BISRemoteScanner?.pause) {
             window.BISRemoteScanner.pause();
         }
@@ -1272,9 +1426,9 @@ if (root) {
                 });
             });
         }
-        if (ui.refreshEquipos instanceof HTMLButtonElement) {
-            ui.refreshEquipos.addEventListener('click', loadEquipos);
-        }
+        uiElements(ui.refreshEquipos).forEach((button) => {
+            button.addEventListener('click', loadEquipos);
+        });
         if (ui.equipoSelect instanceof HTMLSelectElement) {
             ui.equipoSelect.addEventListener('change', () => {
                 const id = Number(ui.equipoSelect.value || 0);
@@ -1282,15 +1436,26 @@ if (root) {
                 pollStatus();
             });
         }
-        if (ui.createSession instanceof HTMLButtonElement) {
-            ui.createSession.addEventListener('click', createSession);
-        }
-        if (ui.closeSession instanceof HTMLButtonElement) {
-            ui.closeSession.addEventListener('click', closeSession);
-        }
-        if (ui.copyLink instanceof HTMLButtonElement) {
-            ui.copyLink.addEventListener('click', copyLink);
-        }
+        uiElements(ui.createSession).forEach((button) => {
+            button.addEventListener('click', createSession);
+        });
+        uiElements(ui.closeSession).forEach((button) => {
+            button.addEventListener('click', closeSession);
+        });
+        uiElements(ui.copyLink).forEach((button) => {
+            button.addEventListener('click', copyLink);
+        });
+        uiElements(ui.openPairCenter).forEach((button) => {
+            button.addEventListener('click', () => {
+                showPairCenterModal();
+                pollStatus();
+            });
+        });
+        uiElements(ui.openReader).forEach((button) => {
+            button.addEventListener('click', async () => {
+                await switchUiMode('mobile', { force: true });
+            });
+        });
 
         if (ui.mobileConnect instanceof HTMLButtonElement) {
             ui.mobileConnect.addEventListener('click', connectMobile);
@@ -1350,6 +1515,17 @@ if (root) {
             });
         }
 
+        if (ui.readerModal instanceof HTMLElement) {
+            ui.readerModal.addEventListener('hidden.bs.modal', () => {
+                if (state.mobileMode) {
+                    return;
+                }
+                if (state.uiMode === 'mobile') {
+                    void switchUiMode('desktop', { force: true });
+                }
+            });
+        }
+
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
                 if (state.scanner.running) {
@@ -1365,6 +1541,7 @@ if (root) {
             stopHeartbeat();
             stopScanner();
             clearNativeFullscreenRetry();
+            applyReaderFullscreen(false);
         });
     };
 
@@ -1372,6 +1549,7 @@ if (root) {
         bindEvents();
         refreshTorchControl();
         setManualConnectVisible(false);
+        syncCurrentEquipo();
         await renderPairing(null);
         await loadEquipos();
 
@@ -1382,13 +1560,10 @@ if (root) {
         }
 
         const remembered = getEquipoIdFromStorage();
-        if (remembered !== null && remembered > 0) {
-            setEquipoId(remembered);
-            if (ui.equipoSelect instanceof HTMLSelectElement) {
-                ui.equipoSelect.value = String(remembered);
-            }
-        } else if (state.currentEquipoId > 0) {
+        if (state.currentEquipoId > 0) {
             setEquipoId(state.currentEquipoId);
+        } else if (remembered !== null && remembered > 0) {
+            setEquipoId(remembered);
         }
 
         const tokenFromQuery = String(state.initialToken || '').trim();
@@ -1404,4 +1579,9 @@ if (root) {
     };
 
     bootstrap();
-}
+};
+
+initLectorRemotoModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initLectorRemotoModule(event?.detail?.container || document);
+});

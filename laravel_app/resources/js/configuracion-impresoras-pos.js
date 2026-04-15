@@ -1,6 +1,7 @@
-const printerConfigRoot = document.getElementById('printer-config-app');
+﻿const initConfiguracionImpresorasPosModule = (scope = document) => {
+    const printerConfigRoot = scope.querySelector('#printer-config-app');
 
-if (printerConfigRoot) {
+    if (printerConfigRoot) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const bootstrapNode = document.getElementById('printer-config-bootstrap');
 
@@ -622,3 +623,12 @@ if (printerConfigRoot) {
     renderList();
     fillForm();
 }
+
+};
+
+initConfiguracionImpresorasPosModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initConfiguracionImpresorasPosModule(scope);
+});
+

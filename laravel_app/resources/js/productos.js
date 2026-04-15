@@ -1,8 +1,20 @@
 ﻿import { playScannerSound } from './scanner-sound';
 
-const root = document.getElementById('productos-app');
+import {
+    configureMoneyInput,
+    configureQuantityInput,
+    formatFixedNumber,
+} from './inventory-number-format';
 
-if (root) {
+const initProductosModule = (scope = document) => {
+    const root = scope.querySelector('#productos-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'products-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const defaultImageUrl = String(root.dataset.defaultImageUrl || '');
     const urls = {
@@ -12,15 +24,29 @@ if (root) {
         store: String(root.dataset.storeUrl || ''),
         update: String(root.dataset.updateUrlTemplate || ''),
         destroy: String(root.dataset.deleteUrlTemplate || ''),
+        deactivate: String(root.dataset.deactivateUrlTemplate || ''),
+        labelProducts: String(root.dataset.labelProductsUrl || ''),
+        labelPrint: String(root.dataset.labelPrintUrl || ''),
+        labelStatus: String(root.dataset.labelStatusUrl || ''),
     };
 
     const ui = {
         search: root.querySelector('.js-products-search'),
+        searchScanner: root.querySelector('.js-products-search-scanner'),
         refresh: root.querySelector('.js-products-refresh'),
+        labelsOpen: root.querySelector('.js-products-labels-open'),
+        fullscreen: root.querySelector('.js-products-fullscreen'),
+        selectPage: root.querySelector('.js-products-select-page'),
+        clearSelection: root.querySelector('.js-products-clear-selection'),
+        deleteSelected: root.querySelector('.js-products-delete-selected'),
+        deleteSelectedCount: root.querySelector('.js-products-delete-selected-count'),
         create: root.querySelector('.js-products-create'),
+        pageCheck: root.querySelector('.js-products-page-check'),
         tbody: root.querySelector('.js-products-tbody'),
         mobileCards: root.querySelector('.js-products-mobile-cards'),
         pagination: root.querySelector('.js-products-pagination'),
+        totalItems: root.querySelector('.js-products-kpi-total-items'),
+        totalStock: root.querySelector('.js-products-kpi-total-stock'),
     };
 
     const modalEl = document.getElementById('productoModal');
@@ -29,6 +55,13 @@ if (root) {
     const scannerModal = scannerModalEl ? new bootstrap.Modal(scannerModalEl) : null;
     const viewModalEl = document.getElementById('productoVistaModal');
     const viewModal = viewModalEl ? new bootstrap.Modal(viewModalEl) : null;
+    const whatsappModalEl = document.getElementById('productoWhatsappModal');
+    const whatsappModal = whatsappModalEl ? new bootstrap.Modal(whatsappModalEl) : null;
+    const labelModalEl = document.getElementById('productoEtiquetasModal');
+    if (labelModalEl instanceof HTMLElement && labelModalEl.parentElement !== document.body) {
+        document.body.append(labelModalEl);
+    }
+    const labelModal = labelModalEl ? new bootstrap.Modal(labelModalEl) : null;
 
     const form = {
         form: modalEl?.querySelector('.js-producto-form'),
@@ -129,6 +162,39 @@ if (root) {
         priceMain: viewModalEl?.querySelector('.js-product-view-price-main'),
         priceVes: viewModalEl?.querySelector('.js-product-view-price-ves'),
         description: viewModalEl?.querySelector('.js-product-view-description'),
+        providersCount: viewModalEl?.querySelector('.js-product-view-providers-count'),
+        providersList: viewModalEl?.querySelector('.js-product-view-providers-list'),
+    };
+
+    const whatsapp = {
+        providerName: whatsappModalEl?.querySelector('.js-product-whatsapp-provider-name'),
+        providerMeta: whatsappModalEl?.querySelector('.js-product-whatsapp-provider-meta'),
+        modes: Array.from(whatsappModalEl?.querySelectorAll('.js-product-whatsapp-mode') || []),
+        panes: Array.from(whatsappModalEl?.querySelectorAll('.js-product-whatsapp-pane') || []),
+        qty: whatsappModalEl?.querySelector('.js-product-whatsapp-qty'),
+        note: whatsappModalEl?.querySelector('.js-product-whatsapp-note'),
+        custom: whatsappModalEl?.querySelector('.js-product-whatsapp-custom'),
+        send: whatsappModalEl?.querySelector('.js-product-whatsapp-send'),
+    };
+
+    const labelPrint = {
+        status: labelModalEl?.querySelector('.js-product-label-status'),
+        format: labelModalEl?.querySelector('.js-product-label-format'),
+        selectedCount: labelModalEl?.querySelector('.js-product-label-selected-count'),
+        selectedQty: labelModalEl?.querySelector('.js-product-label-selected-qty'),
+        resultsCount: labelModalEl?.querySelector('.js-product-label-results-count'),
+        search: labelModalEl?.querySelector('.js-product-label-search'),
+        searchScanner: labelModalEl?.querySelector('.js-product-label-search-scanner'),
+        refresh: labelModalEl?.querySelector('.js-product-label-refresh'),
+        fullscreen: labelModalEl?.querySelector('.js-product-label-fullscreen'),
+        selectPage: labelModalEl?.querySelector('.js-product-label-select-page'),
+        selectAll: labelModalEl?.querySelector('.js-product-label-select-all'),
+        clear: labelModalEl?.querySelector('.js-product-label-clear'),
+        pageCheck: labelModalEl?.querySelector('.js-product-label-page-check'),
+        tbody: labelModalEl?.querySelector('.js-product-label-tbody'),
+        mobileCards: labelModalEl?.querySelector('.js-product-label-mobile'),
+        pagination: labelModalEl?.querySelector('.js-product-label-pagination'),
+        print: labelModalEl?.querySelector('.js-product-label-print'),
     };
 
     const state = {
@@ -136,7 +202,10 @@ if (root) {
         search: '',
         requestToken: 0,
         searchTimeout: null,
+        fullscreen: false,
+        bulkDeleteBusy: false,
         rows: new Map(),
+        selectedProducts: new Map(),
         options: {
             categorias: [],
             impuestos: [],
@@ -149,7 +218,22 @@ if (root) {
         },
         imageObjectUrl: null,
         currentImageUrl: defaultImageUrl,
+        currentViewProduct: null,
+        whatsappMode: 'request',
+        whatsappProvider: null,
+        labelPrinting: {
+            status: null,
+            config: null,
+            rows: [],
+            selected: new Map(),
+            meta: {},
+            page: 1,
+            search: '',
+            requestToken: 0,
+            searchTimeout: null,
+        },
     };
+    const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
     const alerts = () => window.BISAlerts || null;
     const notify = (type, message) => {
@@ -158,6 +242,20 @@ if (root) {
         if (alertApi?.toast) {
             alertApi.toast(type, message);
         }
+    };
+
+    const showMessageModal = (type, title, message) => {
+        const alertApi = alerts();
+        if (alertApi?.modal) {
+            alertApi.modal({
+                type,
+                title,
+                message,
+            });
+            return;
+        }
+
+        notify(type, message || title);
     };
 
     const confirmAction = async (title, text) => {
@@ -178,6 +276,142 @@ if (root) {
         return Boolean(result?.isConfirmed);
     };
 
+    const normalizeLabelPriceMode = (value) => {
+        const mode = String(value || '').trim().toLowerCase();
+        return mode === 'ves' ? 'ves' : 'moneda_registrada';
+    };
+
+    const chooseLabelPriceMode = async ({
+        title = 'Imprimir etiqueta',
+        text = 'Elige como se mostrara el precio en la etiqueta.',
+        defaultMode = 'moneda_registrada',
+        productCurrency = '',
+        confirmButtonText = 'Imprimir',
+    } = {}) => {
+        const alertApi = alerts();
+        if (!alertApi?.confirm) {
+            return null;
+        }
+
+        const currency = String(productCurrency || '').trim().toUpperCase();
+        const productLabel = currency
+            ? `Moneda del producto (${currency})`
+            : 'Moneda del producto';
+        const result = await alertApi.confirm({
+            icon: 'question',
+            title,
+            text,
+            input: 'radio',
+            inputOptions: {
+                moneda_registrada: productLabel,
+                ves: 'Moneda base (VES)',
+            },
+            inputValue: normalizeLabelPriceMode(defaultMode),
+            inputValidator: (value) => {
+                if (!value) {
+                    return 'Selecciona la moneda para imprimir el precio.';
+                }
+                return null;
+            },
+            showCancelButton: true,
+            confirmButtonText,
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#111827',
+            cancelButtonColor: '#6b7280',
+        });
+
+        return result?.isConfirmed ? normalizeLabelPriceMode(result.value) : null;
+    };
+
+    const confirmWithKeyword = async ({
+        title,
+        text,
+        keyword = 'CONFIRMAR',
+        confirmButtonText = 'Confirmar',
+    }) => {
+        const alertApi = alerts();
+        if (!alertApi?.confirm) {
+            return false;
+        }
+
+        const result = await alertApi.confirm({
+            icon: 'warning',
+            title,
+            text,
+            input: 'text',
+            inputLabel: `Escribe ${keyword} para continuar`,
+            inputPlaceholder: keyword,
+            showCancelButton: true,
+            confirmButtonText,
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#b91c1c',
+            cancelButtonColor: '#64748b',
+            preConfirm: (value) => {
+                if (String(value || '').trim() !== keyword) {
+                    alertApi.showValidationMessage?.(`Debes escribir ${keyword} exactamente para continuar.`);
+                    return false;
+                }
+                return true;
+            },
+        });
+
+        return Boolean(result?.isConfirmed);
+    };
+
+    const syncFullscreenButton = () => {
+        if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = ui.fullscreen.querySelector('i');
+        ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+        ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const syncLocalFullscreen = () => {
+        document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+        document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+        root.classList.toggle('is-view-fullscreen', state.fullscreen);
+    };
+
+    const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+        state.fullscreen = Boolean(active);
+        syncFullscreenButton();
+        syncLabelFullscreenButton();
+        if (applyLocal) {
+            syncLocalFullscreen();
+        }
+    };
+
+    const syncLabelFullscreenButton = () => {
+        if (!(labelPrint.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = labelPrint.fullscreen.querySelector('i');
+        labelPrint.fullscreen.classList.toggle('is-active', state.fullscreen);
+        labelPrint.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        labelPrint.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        labelPrint.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const requestParentFullscreenState = (active) => {
+        if (!isEmbedded) return false;
+        try {
+            window.parent.postMessage({
+                type: frameShellFullscreenMessageType,
+                active: Boolean(active),
+            }, window.location.origin);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
     const e = (value) => String(value ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -185,11 +419,50 @@ if (root) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
+    const fetchJson = async (url, options = {}) => {
+        const method = String(options.method || 'GET').toUpperCase();
+        const headers = {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            ...(options.headers || {}),
+        };
+
+        if (method !== 'GET' && method !== 'HEAD' && !headers['Content-Type']) {
+            headers['Content-Type'] = 'application/json';
+            headers['X-CSRF-TOKEN'] = csrfToken;
+        }
+
+        const response = await fetch(url, {
+            method,
+            headers,
+            body: options.payload !== undefined ? JSON.stringify(options.payload) : undefined,
+        });
+
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(String(payload?.message || `HTTP ${response.status}`));
+        }
+
+        return payload;
+    };
+
+    const n = (value, decimals = 2) => Number(value || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+
+    const labelFormatLabels = {
+        a4: 'A4',
+        thermal_58: 'Termica 58 mm',
+        thermal_80: 'Termica 80 mm',
+    };
+
     const routeWithId = (template, id) => String(template || '').replace('__id__', String(id));
+    const productListColspan = 8;
 
     const setTableLoading = () => {
         if (ui.tbody) {
-            ui.tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-muted">Cargando productos...</td></tr>';
+            ui.tbody.innerHTML = `<tr><td colspan="${productListColspan}" class="py-4 text-muted">Cargando productos...</td></tr>`;
         }
         if (ui.mobileCards) {
             ui.mobileCards.innerHTML = '<div class="products-mobile-empty">Cargando productos...</div>';
@@ -226,10 +499,169 @@ if (root) {
         `;
     };
 
+    const productLabelActionMarkup = (row) => {
+        const active = Boolean(row?.activo);
+        const label = active ? 'Imprimir etiqueta' : 'Etiqueta no disponible para productos inactivos';
+        return `
+            <button
+                type="button"
+                class="btn btn-sm master-action-btn master-action-btn-print js-product-label-direct"
+                data-id="${Number(row?.id || 0)}"
+                title="${e(label)}"
+                aria-label="${e(label)}"
+                ${active ? '' : 'disabled'}
+            >
+                <i class="bi bi-printer" aria-hidden="true"></i>
+            </button>
+        `;
+    };
+
+    const rememberSelectedProduct = (row) => {
+        const productId = Number(row?.id || 0);
+        if (productId <= 0) {
+            return;
+        }
+
+        state.selectedProducts.set(productId, {
+            id: productId,
+            nombre: String(row?.nombre || `Producto #${productId}`),
+            activo: Boolean(row?.activo),
+            estado: String(row?.estado || ''),
+        });
+    };
+
+    const isProductSelected = (id) => state.selectedProducts.has(Number(id || 0));
+
+    const getSelectedProductIds = () => Array.from(state.selectedProducts.keys())
+        .map((id) => Number(id || 0))
+        .filter((id) => id > 0);
+
+    const productSelectionPreview = (ids, limit = 4) => {
+        const items = ids
+            .map((id) => state.selectedProducts.get(Number(id || 0)) || null)
+            .filter(Boolean);
+
+        const names = items
+            .map((item) => String(item?.nombre || '').trim())
+            .filter((name) => name !== '')
+            .slice(0, limit);
+
+        const remainder = Math.max(0, items.length - names.length);
+        if (!names.length) {
+            return `${ids.length} producto(s) seleccionado(s)`;
+        }
+
+        return remainder > 0
+            ? `${names.join(', ')} y ${remainder} mas`
+            : names.join(', ');
+    };
+
+    const productRelationDetail = (relations = []) => {
+        const labels = Array.isArray(relations)
+            ? relations
+                .map((relation) => String(relation?.label || '').trim())
+                .filter((label) => label !== '')
+            : [];
+
+        return labels.length
+            ? `\n\nRelaciones detectadas:\n- ${labels.join('\n- ')}`
+            : '';
+    };
+
+    const syncProductSelectionState = () => {
+        const selectedIds = state.selectedProducts;
+        root.querySelectorAll('.js-product-check').forEach((node) => {
+            if (!(node instanceof HTMLInputElement)) return;
+            const id = Number(node.dataset.id || 0);
+            node.checked = selectedIds.has(id);
+        });
+
+        root.querySelectorAll('.js-product-selectable').forEach((node) => {
+            if (!(node instanceof HTMLElement)) return;
+            const id = Number(node.dataset.id || 0);
+            const selected = selectedIds.has(id);
+            node.classList.toggle('is-selected', selected);
+            node.setAttribute('aria-selected', selected ? 'true' : 'false');
+            node.dataset.selected = selected ? '1' : '0';
+        });
+
+        const visibleRows = Array.from(state.rows.values()).filter((row) => Number(row?.id || 0) > 0);
+        const visibleIds = visibleRows.map((row) => Number(row.id));
+        const selectedVisibleCount = visibleIds.filter((id) => selectedIds.has(id)).length;
+        const totalSelected = selectedIds.size;
+
+        if (ui.pageCheck instanceof HTMLInputElement) {
+            ui.pageCheck.disabled = visibleIds.length === 0;
+            ui.pageCheck.checked = visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+            ui.pageCheck.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleIds.length;
+        }
+
+        if (ui.selectPage instanceof HTMLButtonElement) {
+            ui.selectPage.disabled = visibleIds.length === 0 || state.bulkDeleteBusy;
+        }
+
+        if (ui.clearSelection instanceof HTMLButtonElement) {
+            ui.clearSelection.disabled = totalSelected === 0 || state.bulkDeleteBusy;
+        }
+
+        if (ui.deleteSelectedCount instanceof HTMLElement) {
+            ui.deleteSelectedCount.textContent = String(totalSelected);
+        }
+
+        if (ui.deleteSelected instanceof HTMLButtonElement) {
+            const label = totalSelected > 0
+                ? `Eliminar seleccionados (${totalSelected})`
+                : 'Eliminar seleccionados';
+            ui.deleteSelected.disabled = totalSelected === 0 || state.bulkDeleteBusy;
+            ui.deleteSelected.classList.toggle('has-selection', totalSelected > 0);
+            ui.deleteSelected.dataset.count = String(totalSelected);
+            ui.deleteSelected.setAttribute('title', label);
+            ui.deleteSelected.setAttribute('aria-label', label);
+            ui.deleteSelected.setAttribute('aria-busy', state.bulkDeleteBusy ? 'true' : 'false');
+        }
+    };
+
+    const toggleProductSelection = (id, selected = null) => {
+        const productId = Number(id || 0);
+        if (productId <= 0 || state.bulkDeleteBusy) {
+            return false;
+        }
+
+        const nextSelected = selected === null ? !isProductSelected(productId) : Boolean(selected);
+        if (nextSelected) {
+            rememberSelectedProduct(state.rows.get(productId) || state.selectedProducts.get(productId) || { id: productId });
+        } else {
+            state.selectedProducts.delete(productId);
+        }
+
+        syncProductSelectionState();
+        return nextSelected;
+    };
+
+    const selectVisibleProducts = () => {
+        Array.from(state.rows.values()).forEach((row) => {
+            rememberSelectedProduct(row);
+        });
+        syncProductSelectionState();
+    };
+
+    const clearSelectedProducts = (ids = null) => {
+        if (Array.isArray(ids) && ids.length) {
+            ids.forEach((id) => {
+                state.selectedProducts.delete(Number(id || 0));
+            });
+        } else {
+            state.selectedProducts.clear();
+        }
+
+        syncProductSelectionState();
+    };
+
     const renderCards = (rows) => {
         if (!ui.mobileCards) return;
         if (!rows.length) {
             ui.mobileCards.innerHTML = '<div class="products-mobile-empty">No hay productos registrados.</div>';
+            syncProductSelectionState();
             return;
         }
 
@@ -239,11 +671,18 @@ if (root) {
                 : row.stock_estado === 'bajo_minimo'
                     ? 'is-stock-low'
                     : '';
+            const rowId = Number(row.id || 0);
+            const selected = isProductSelected(rowId);
             return `
-            <article class="products-mobile-card ${stockStateClass}">
+            <article class="products-mobile-card js-product-selectable is-selectable ${stockStateClass} ${selected ? 'is-selected' : ''}" data-id="${rowId}" data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}">
                 <div class="products-mobile-card-head">
-                    <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.sku)}</span>
-                    <span class="table-status ${row.activo ? 'is-success' : 'is-neutral'}">${e(row.estado)}</span>
+                    <div class="products-mobile-card-head-main">
+                        <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.sku)}</span>
+                    </div>
+                    <div class="products-mobile-card-head-status">
+                        <span class="table-status ${row.activo ? 'is-success' : 'is-danger'}">${e(row.estado)}</span>
+                        <input type="checkbox" class="form-check-input products-mobile-card-check js-product-check" data-id="${rowId}" aria-label="Seleccionar producto ${e(row.nombre)}" ${selected ? 'checked' : ''}>
+                    </div>
                 </div>
                 <div class="products-mobile-main">
                     <img src="${e(row.imagen_url)}" alt="Imagen de ${e(row.nombre)}" class="products-mobile-image">
@@ -262,7 +701,8 @@ if (root) {
                 </div>
                 <small class="d-block text-muted mt-2">Fisico: ${e(row.stock_fisico_label || row.stock_total_label)} | Reservado: ${e(row.stock_reservado_label || '0,00')}</small>
                 <div class="master-mobile-card-actions">
-                    <button type="button" class="btn btn-sm master-action-btn js-product-view" data-id="${row.id}" title="Ver detalle" aria-label="Ver detalle">
+                    ${productLabelActionMarkup(row)}
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-view js-product-view" data-id="${row.id}" title="Ver detalle" aria-label="Ver detalle">
                         <i class="bi bi-eye" aria-hidden="true"></i>
                     </button>
                     <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-product-edit" data-id="${row.id}" title="Editar producto" aria-label="Editar producto">
@@ -275,12 +715,14 @@ if (root) {
             </article>
         `;
         }).join('');
+        syncProductSelectionState();
     };
 
     const renderTable = (rows) => {
         if (!ui.tbody) return;
         if (!rows.length) {
-            ui.tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-muted">No hay productos registrados.</td></tr>';
+            ui.tbody.innerHTML = `<tr><td colspan="${productListColspan}" class="py-4 text-muted">No hay productos registrados.</td></tr>`;
+            syncProductSelectionState();
             return;
         }
 
@@ -290,8 +732,13 @@ if (root) {
                 : row.stock_estado === 'bajo_minimo'
                     ? 'is-stock-low'
                     : '';
+            const rowId = Number(row.id || 0);
+            const selected = isProductSelected(rowId);
             return `
-            <tr class="${stockStateClass}">
+            <tr class="js-product-selectable is-selectable ${stockStateClass} ${selected ? 'is-selected' : ''}" data-id="${rowId}" data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}">
+                <td class="products-select-col">
+                    <input type="checkbox" class="form-check-input js-product-check" data-id="${rowId}" aria-label="Seleccionar producto ${e(row.nombre)}" ${selected ? 'checked' : ''}>
+                </td>
                 <td><span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.sku)}</span></td>
                 <td>
                     <div class="products-table-main">
@@ -315,9 +762,10 @@ if (root) {
                     <small class="d-block text-muted mt-1">Fisico: ${e(row.stock_fisico_label || row.stock_total_label)} | Reservado: ${e(row.stock_reservado_label || '0,00')}</small>
                     <small class="d-block text-muted mt-1">Min: ${e(row.stock_min_label)}${row.stock_max_label ? ` | Max: ${e(row.stock_max_label)}` : ''}</small>
                 </td>
-                <td><span class="table-status ${row.activo ? 'is-success' : 'is-neutral'}">${e(row.estado)}</span></td>
+                <td><span class="table-status ${row.activo ? 'is-success' : 'is-danger'}">${e(row.estado)}</span></td>
                 <td class="text-end master-actions-col">
-                    <button type="button" class="btn btn-sm master-action-btn js-product-view" data-id="${row.id}" title="Ver detalle" aria-label="Ver detalle">
+                    ${productLabelActionMarkup(row)}
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-view js-product-view" data-id="${row.id}" title="Ver detalle" aria-label="Ver detalle">
                         <i class="bi bi-eye" aria-hidden="true"></i>
                     </button>
                     <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-product-edit" data-id="${row.id}" title="Editar producto" aria-label="Editar producto">
@@ -330,12 +778,15 @@ if (root) {
             </tr>
         `;
         }).join('');
+        syncProductSelectionState();
     };
 
     const loadProducts = async () => {
         state.requestToken += 1;
         const token = state.requestToken;
         setTableLoading();
+        state.rows = new Map();
+        syncProductSelectionState();
 
         try {
             const params = new URLSearchParams();
@@ -362,15 +813,23 @@ if (root) {
 
             const rows = Array.isArray(payload.rows) ? payload.rows : [];
             state.rows = new Map(rows.map((row) => [Number(row.id), row]));
+            rows.forEach((row) => {
+                if (isProductSelected(row?.id)) {
+                    rememberSelectedProduct(row);
+                }
+            });
             renderCards(rows);
             renderTable(rows);
+            syncDirectLabelButtons();
+            syncProductSummary(payload.summary || {});
 
             if (ui.pagination) {
                 ui.pagination.innerHTML = paginationMarkup(payload.pagination);
             }
         } catch {
+            state.rows = new Map();
             if (ui.tbody) {
-                ui.tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-danger">Error cargando productos.</td></tr>';
+                ui.tbody.innerHTML = `<tr><td colspan="${productListColspan}" class="py-4 text-danger">Error cargando productos.</td></tr>`;
             }
             if (ui.mobileCards) {
                 ui.mobileCards.innerHTML = '<div class="products-mobile-empty text-danger">Error cargando productos.</div>';
@@ -378,6 +837,8 @@ if (root) {
             if (ui.pagination) {
                 ui.pagination.innerHTML = '';
             }
+            syncProductSummary({});
+            syncProductSelectionState();
         }
     };
 
@@ -506,17 +967,26 @@ if (root) {
     const fillCurrencyOptions = (selectedCode = 'VES') => {
         if (!(form.moneda instanceof HTMLSelectElement)) return;
         const rows = Array.isArray(state.options.monedas) ? state.options.monedas : [];
+        const normalizedSelected = String(selectedCode || 'VES').trim().toUpperCase() || 'VES';
         if (!rows.length) {
-            form.moneda.innerHTML = '<option value="VES">VES</option>';
-            form.moneda.value = 'VES';
+            form.moneda.innerHTML = `<option value="${e(normalizedSelected)}">${e(normalizedSelected)}</option>`;
+            form.moneda.value = normalizedSelected;
             return;
         }
 
-        form.moneda.innerHTML = rows.map((item) => {
+        const hasSelected = rows.some((item) => String(item.codigo || item.label || '').toUpperCase() === normalizedSelected);
+        const options = rows.map((item) => {
             const code = String(item.codigo || item.label || '').toUpperCase();
-            const selected = code === String(selectedCode || 'VES').toUpperCase() ? 'selected' : '';
+            const selected = code === normalizedSelected ? 'selected' : '';
             return `<option value="${e(code)}" ${selected}>${e(code)}</option>`;
-        }).join('');
+        });
+
+        if (!hasSelected && normalizedSelected !== '') {
+            options.push(`<option value="${e(normalizedSelected)}" selected>${e(normalizedSelected)} (Registrada)</option>`);
+        }
+
+        form.moneda.innerHTML = options.join('');
+        form.moneda.value = normalizedSelected;
     };
 
     const fillUnitOptions = (selectedCode = 'UND') => {
@@ -557,60 +1027,630 @@ if (root) {
         return Number.isFinite(number) ? number : fallback;
     };
 
-    const numberDecimalsFromStep = (stepValue) => {
-        const raw = String(stepValue || '').trim();
-        if (raw === '' || raw.toLowerCase() === 'any') {
-            return 0;
-        }
-        if (!raw.includes('.')) {
-            return 0;
-        }
-        return raw.split('.').pop()?.length || 0;
+    const formatMoney = (value, decimals = 2) => formatFixedNumber(value, decimals, true);
+
+    const syncProductStockInputs = (unit = null, { min = null, max = null } = {}) => {
+        const safeUnit = String(unit || form.unidad?.value || 'UND').trim().toUpperCase() || 'UND';
+        configureQuantityInput(form.stockMin, safeUnit, {
+            min: '0',
+            defaultValue: min,
+            fallbackIntegerPlaceholder: '0',
+        });
+        configureQuantityInput(form.stockMax, safeUnit, {
+            min: '0',
+            defaultValue: max,
+            fallbackIntegerPlaceholder: '0',
+        });
     };
 
-    const zeroValueForInput = (input) => {
-        const decimals = numberDecimalsFromStep(input.step);
-        return decimals > 0 ? Number(0).toFixed(decimals) : '0';
+    const syncPriceInputs = ({ cost = null, price = null } = {}) => {
+        configureMoneyInput(form.costoBase, { min: '0', defaultValue: cost });
+        configureMoneyInput(form.precioBase, { min: '0', defaultValue: price });
     };
 
-    const attachPointerAutoClearNumberInput = (input) => {
-        if (!(input instanceof HTMLInputElement)) return;
-        if (input.type !== 'number' || input.readOnly || input.disabled) return;
+    const syncComponentRowQuantityInput = (row, component = null, defaultValue = null) => {
+        if (!(row instanceof HTMLElement)) return;
+        const input = row.querySelector('.js-producto-comp-cantidad');
+        const selected = component && typeof component === 'object'
+            ? component
+            : state.options.componentes.find((item) => Number(item.id) === Number(row.querySelector('.js-producto-comp-id')?.value || 0));
+        configureQuantityInput(input, selected?.unidad || 'UND', {
+            min: '0.001',
+            positive: true,
+            defaultValue,
+        });
+    };
 
-        let pointerTriggered = false;
+    const syncProductSummary = (summary) => {
+        if (ui.totalItems instanceof HTMLElement) {
+            ui.totalItems.textContent = Number(summary?.total_items || 0).toLocaleString('es-VE');
+        }
 
-        const markPointer = () => {
-            pointerTriggered = true;
+        if (ui.totalStock instanceof HTMLElement) {
+            ui.totalStock.textContent = String(summary?.total_stock_label || formatFixedNumber(summary?.total_stock || 0, 3, true));
+        }
+    };
+
+    const resolveLabelOutputText = (statusData) => {
+        const format = String(statusData?.format || 'a4').trim().toLowerCase();
+        const orientation = String(statusData?.config?.layout?.thermal_orientation || 'horizontal').trim().toLowerCase();
+        const formatLabel = labelFormatLabels[format] || 'A4';
+        if (format === 'a4') {
+            return formatLabel;
+        }
+        return `${formatLabel} · ${orientation === 'vertical' ? 'Vertical' : 'Horizontal'}`;
+    };
+
+    const canUseLabelPrinting = (statusData) => {
+        if (!statusData || typeof statusData !== 'object') {
+            return false;
+        }
+        if (statusData.requires_thermal) {
+            return Boolean(statusData.can_print);
+        }
+        return true;
+    };
+
+    const syncDirectLabelButtons = () => {
+        const statusData = state.labelPrinting.status;
+        const canPrint = canUseLabelPrinting(statusData);
+        const unavailableMessage = String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.');
+
+        root.querySelectorAll('.js-product-label-direct').forEach((node) => {
+            if (!(node instanceof HTMLButtonElement)) return;
+            const id = Number(node.dataset.id || 0);
+            const row = state.rows.get(id) || null;
+            const isActive = Boolean(row?.activo);
+            const disabled = !isActive || !canPrint;
+            const label = !isActive
+                ? 'Etiqueta no disponible para productos inactivos'
+                : (canPrint ? 'Imprimir etiqueta' : unavailableMessage);
+
+            node.disabled = disabled;
+            node.setAttribute('title', label);
+            node.setAttribute('aria-label', label);
+        });
+    };
+
+    const updateLabelToolbarButtonState = () => {
+        if (!(ui.labelsOpen instanceof HTMLButtonElement)) return;
+        const statusData = state.labelPrinting.status;
+        const canPrint = canUseLabelPrinting(statusData);
+        const baseTitle = statusData?.requires_thermal
+            ? (canPrint ? 'Imprimir etiquetas' : String(statusData?.message || 'Impresora termica no disponible'))
+            : 'Imprimir etiquetas';
+        ui.labelsOpen.classList.toggle('is-active', canPrint);
+        ui.labelsOpen.disabled = !canPrint;
+        ui.labelsOpen.setAttribute('title', baseTitle);
+        ui.labelsOpen.setAttribute('aria-label', baseTitle);
+        syncDirectLabelButtons();
+    };
+
+    const updateLabelStatusMessage = (message, mode = 'info') => {
+        if (!(labelPrint.status instanceof HTMLElement)) return;
+        labelPrint.status.textContent = String(message || '');
+        labelPrint.status.classList.remove('is-error', 'is-success');
+        if (mode === 'error') {
+            labelPrint.status.classList.add('is-error');
+        }
+        if (mode === 'success') {
+            labelPrint.status.classList.add('is-success');
+        }
+    };
+
+    const selectedLabelItemsPayload = () => {
+        const items = [];
+        state.labelPrinting.selected.forEach((qty, id) => {
+            const quantity = Math.max(1, Math.min(500, Math.round(Number(qty || 1))));
+            if (Number(id) > 0) {
+                items.push({ producto_id: Number(id), cantidad: quantity });
+            }
+        });
+        return items;
+    };
+
+    const syncLabelPrintSummary = () => {
+        const selectedItems = selectedLabelItemsPayload();
+        const selectedCount = selectedItems.length;
+        const totalLabels = selectedItems.reduce((sum, row) => sum + Number(row?.cantidad || 0), 0);
+        const totalResults = Number(state.labelPrinting.meta?.total || state.labelPrinting.rows.length || 0);
+
+        if (labelPrint.selectedCount instanceof HTMLElement) {
+            labelPrint.selectedCount.textContent = String(selectedCount);
+        }
+        if (labelPrint.selectedQty instanceof HTMLElement) {
+            labelPrint.selectedQty.textContent = String(totalLabels);
+        }
+        if (labelPrint.resultsCount instanceof HTMLElement) {
+            labelPrint.resultsCount.textContent = String(totalResults);
+        }
+        if (labelPrint.format instanceof HTMLElement) {
+            labelPrint.format.textContent = resolveLabelOutputText(state.labelPrinting.status);
+        }
+        if (labelPrint.print instanceof HTMLButtonElement) {
+            labelPrint.print.disabled = selectedCount <= 0 || !canUseLabelPrinting(state.labelPrinting.status);
+        }
+    };
+
+    const sanitizeLabelQuantity = (value, fallback = 1) => Math.max(1, Math.min(500, Math.round(Number(value || fallback) || fallback)));
+
+    const resolveLabelQuantityInput = (productId) => {
+        if (!(labelModalEl instanceof HTMLElement)) {
+            return null;
+        }
+        return labelModalEl.querySelector(`.js-product-label-qty[data-id="${Number(productId || 0)}"]`);
+    };
+
+    const resolveLabelSelectionQty = (productId) => {
+        const currentQty = state.labelPrinting.selected.get(Number(productId || 0));
+        const input = resolveLabelQuantityInput(productId);
+        if (input instanceof HTMLInputElement) {
+            return sanitizeLabelQuantity(input.value, currentQty || 1);
+        }
+        return sanitizeLabelQuantity(currentQty || 1);
+    };
+
+    const isLabelProductSelected = (productId) => state.labelPrinting.selected.has(Number(productId || 0));
+
+    const toggleLabelProductSelection = (productId, nextState = null) => {
+        const id = Number(productId || 0);
+        if (id <= 0) {
+            return;
+        }
+
+        const shouldSelect = nextState === null
+            ? !state.labelPrinting.selected.has(id)
+            : Boolean(nextState);
+
+        if (shouldSelect) {
+            state.labelPrinting.selected.set(id, resolveLabelSelectionQty(id));
+        } else {
+            state.labelPrinting.selected.delete(id);
+        }
+
+        syncLabelPrintRowStates();
+        syncLabelPrintSummary();
+        window.requestAnimationFrame(() => {
+            syncLabelPrintRowStates();
+        });
+    };
+
+    const syncLabelPrintRowStates = () => {
+        const entries = state.labelPrinting.selected;
+        labelModalEl?.querySelectorAll('.js-product-label-check').forEach((node) => {
+            if (!(node instanceof HTMLInputElement)) return;
+            const id = Number(node.dataset.id || 0);
+            node.checked = entries.has(id);
+        });
+        labelModalEl?.querySelectorAll('.js-product-label-qty').forEach((node) => {
+            if (!(node instanceof HTMLInputElement)) return;
+            const id = Number(node.dataset.id || 0);
+            const qty = Number(entries.get(id) || 1);
+            node.value = String(qty);
+            node.disabled = !entries.has(id);
+        });
+        labelModalEl?.querySelectorAll('.js-product-label-selectable').forEach((node) => {
+            if (!(node instanceof HTMLElement)) return;
+            const id = Number(node.dataset.id || 0);
+            const selected = entries.has(id);
+            node.classList.toggle('is-selected', selected);
+            node.setAttribute('aria-selected', selected ? 'true' : 'false');
+            node.dataset.selected = selected ? '1' : '0';
+        });
+
+        if (labelPrint.pageCheck instanceof HTMLInputElement) {
+            const visibleRows = state.labelPrinting.rows.filter((row) => Number(row?.id || 0) > 0);
+            labelPrint.pageCheck.checked = visibleRows.length > 0 && visibleRows.every((row) => entries.has(Number(row.id)));
+            labelPrint.pageCheck.indeterminate = visibleRows.some((row) => entries.has(Number(row.id))) && !labelPrint.pageCheck.checked;
+        }
+    };
+
+    const labelPaginationMarkup = (meta) => {
+        const current = Number(meta?.current_page || 1);
+        const last = Number(meta?.last_page || 1);
+        if (last <= 1) return '';
+
+        const pages = [];
+        const start = Math.max(1, current - 2);
+        const end = Math.min(last, current + 2);
+        for (let i = start; i <= end; i += 1) {
+            pages.push(`<button type="button" class="master-page-btn ${i === current ? 'is-active' : ''}" data-label-page="${i}">${i}</button>`);
+        }
+
+        return `
+            <button type="button" class="master-page-btn" data-label-page="${Math.max(1, current - 1)}" ${current <= 1 ? 'disabled' : ''} aria-label="Pagina anterior">
+                <i class="bi bi-chevron-left" aria-hidden="true"></i>
+            </button>
+            ${pages.join('')}
+            <button type="button" class="master-page-btn" data-label-page="${Math.min(last, current + 1)}" ${current >= last ? 'disabled' : ''} aria-label="Pagina siguiente">
+                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            </button>
+            <span class="master-page-info">Pagina ${current} de ${last}</span>
+        `;
+    };
+
+    const renderLabelCards = (rows) => {
+        if (!(labelPrint.mobileCards instanceof HTMLElement)) return;
+        if (!rows.length) {
+            labelPrint.mobileCards.innerHTML = '<div class="products-mobile-empty">No hay productos disponibles para etiquetas.</div>';
+            return;
+        }
+
+        labelPrint.mobileCards.innerHTML = rows.map((row) => {
+            const rowId = Number(row.id);
+            const selected = isLabelProductSelected(rowId);
+            const quantity = Number(state.labelPrinting.selected.get(rowId) || 1);
+
+            return `
+            <article class="products-mobile-card product-label-mobile-card js-product-label-selectable js-product-label-card is-selectable ${selected ? 'is-selected' : ''}" data-id="${rowId}" data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}">
+                <div class="products-mobile-card-head">
+                    <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.sku || '--')}</span>
+                    <input type="checkbox" class="form-check-input js-product-label-check" data-id="${rowId}" aria-label="Seleccionar producto" ${selected ? 'checked' : ''}>
+                </div>
+                <p class="products-mobile-title mb-1">${e(row.nombre || 'Producto')}</p>
+                <div class="products-mobile-foot mb-2">
+                    <span class="products-mobile-chip">${e(row.moneda || 'VES')} ${e(row.precio_label || '0,00')}</span>
+                    <span class="products-mobile-chip">${row.precio_ves_label ? `VES ${e(row.precio_ves_label)}` : 'N/D'}</span>
+                </div>
+                <div class="product-label-mobile-controls">
+                    <label class="form-label mb-1">Etiquetas</label>
+                    <input type="number" min="1" max="500" step="1" class="form-control form-control-sm js-product-label-qty" data-id="${rowId}" value="${quantity}" ${selected ? '' : 'disabled'}>
+                </div>
+            </article>
+        `;
+        }).join('');
+    };
+
+    const renderLabelTable = (rows) => {
+        if (!(labelPrint.tbody instanceof HTMLElement)) return;
+        if (!rows.length) {
+            labelPrint.tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-muted">No hay productos disponibles para etiquetas.</td></tr>';
+            return;
+        }
+
+        labelPrint.tbody.innerHTML = rows.map((row) => {
+            const rowId = Number(row.id);
+            const selected = isLabelProductSelected(rowId);
+            const quantity = Number(state.labelPrinting.selected.get(rowId) || 1);
+
+            return `
+            <tr class="js-product-label-selectable js-product-label-row is-selectable ${selected ? 'is-selected' : ''}" data-id="${rowId}" data-selected="${selected ? '1' : '0'}" aria-selected="${selected ? 'true' : 'false'}">
+                <td class="product-label-check-col">
+                    <input type="checkbox" class="form-check-input js-product-label-check" data-id="${rowId}" aria-label="Seleccionar producto" ${selected ? 'checked' : ''}>
+                </td>
+                <td>
+                    <p class="mb-1 fw-semibold">${e(row.nombre || 'Producto')}</p>
+                    <small class="text-muted">SKU: ${e(row.sku || '--')}</small>
+                </td>
+                <td>${e(row.moneda || 'VES')} ${e(row.precio_label || '0,00')}</td>
+                <td>${row.precio_ves_label ? `VES ${e(row.precio_ves_label)}` : 'N/D'}</td>
+                <td class="text-center">
+                    <input type="number" min="1" max="500" step="1" class="form-control form-control-sm js-product-label-qty" data-id="${rowId}" value="${quantity}" ${selected ? '' : 'disabled'}>
+                </td>
+            </tr>
+        `;
+        }).join('');
+    };
+
+    const renderLabelProducts = (rows, meta = {}) => {
+        state.labelPrinting.rows = Array.isArray(rows) ? rows : [];
+        state.labelPrinting.meta = meta && typeof meta === 'object' ? meta : {};
+        renderLabelTable(state.labelPrinting.rows);
+        renderLabelCards(state.labelPrinting.rows);
+        if (labelPrint.pagination instanceof HTMLElement) {
+            labelPrint.pagination.innerHTML = labelPaginationMarkup(state.labelPrinting.meta);
+        }
+        syncLabelPrintRowStates();
+        syncLabelPrintSummary();
+    };
+
+    const setLabelProductsLoading = () => {
+        if (labelPrint.tbody instanceof HTMLElement) {
+            labelPrint.tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-muted">Cargando productos...</td></tr>';
+        }
+        if (labelPrint.mobileCards instanceof HTMLElement) {
+            labelPrint.mobileCards.innerHTML = '<div class="products-mobile-empty">Cargando productos...</div>';
+        }
+    };
+
+    const refreshLabelPrintingStatus = async ({ silent = false } = {}) => {
+        if (!urls.labelStatus) {
+            return null;
+        }
+
+        if (!silent) {
+            updateLabelStatusMessage('Verificando disponibilidad de impresion...');
+        }
+
+        try {
+            const payload = await fetchJson(urls.labelStatus);
+            const statusData = payload?.data || null;
+            state.labelPrinting.status = statusData;
+            state.labelPrinting.config = statusData?.config || null;
+            updateLabelToolbarButtonState();
+            updateLabelStatusMessage(
+                String(statusData?.message || 'Estado de impresion actualizado.'),
+                canUseLabelPrinting(statusData) ? 'success' : 'error'
+            );
+            syncLabelPrintSummary();
+            return statusData;
+        } catch (error) {
+            state.labelPrinting.status = null;
+            state.labelPrinting.config = null;
+            updateLabelToolbarButtonState();
+            updateLabelStatusMessage(
+                error instanceof Error ? error.message : 'No se pudo validar la impresion de etiquetas.',
+                'error'
+            );
+            return null;
+        }
+    };
+
+    const loadLabelProducts = async () => {
+        if (!urls.labelProducts) return;
+        state.labelPrinting.requestToken += 1;
+        const token = state.labelPrinting.requestToken;
+        setLabelProductsLoading();
+
+        try {
+            const params = new URLSearchParams();
+            params.set('page', String(state.labelPrinting.page));
+            params.set('per_page', '16');
+            if (state.labelPrinting.search) {
+                params.set('q', state.labelPrinting.search);
+            }
+
+            const payload = await fetchJson(`${urls.labelProducts}?${params.toString()}`);
+            if (token !== state.labelPrinting.requestToken) {
+                return;
+            }
+
+            renderLabelProducts(
+                Array.isArray(payload?.rows) ? payload.rows : [],
+                payload?.meta || {}
+            );
+        } catch (error) {
+            const message = error instanceof Error ? error.message : 'No se pudieron cargar los productos para etiquetas.';
+            if (labelPrint.tbody instanceof HTMLElement) {
+                labelPrint.tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-danger">${e(message)}</td></tr>`;
+            }
+            if (labelPrint.mobileCards instanceof HTMLElement) {
+                labelPrint.mobileCards.innerHTML = `<div class="products-mobile-empty text-danger">${e(message)}</div>`;
+            }
+            if (labelPrint.pagination instanceof HTMLElement) {
+                labelPrint.pagination.innerHTML = '';
+            }
+            state.labelPrinting.rows = [];
+            state.labelPrinting.meta = {};
+            syncLabelPrintSummary();
+        }
+    };
+
+    const resetLabelPrintingState = () => {
+        if (state.labelPrinting.searchTimeout) {
+            window.clearTimeout(state.labelPrinting.searchTimeout);
+            state.labelPrinting.searchTimeout = null;
+        }
+        state.labelPrinting.rows = [];
+        state.labelPrinting.selected = new Map();
+        state.labelPrinting.meta = {};
+        state.labelPrinting.page = 1;
+        state.labelPrinting.search = '';
+        if (labelPrint.search instanceof HTMLInputElement) {
+            labelPrint.search.value = '';
+        }
+        if (labelPrint.pageCheck instanceof HTMLInputElement) {
+            labelPrint.pageCheck.checked = false;
+            labelPrint.pageCheck.indeterminate = false;
+        }
+        syncLabelPrintSummary();
+    };
+
+    const selectVisibleLabelProducts = () => {
+        state.labelPrinting.rows.forEach((row) => {
+            const productId = Number(row?.id || 0);
+            if (productId > 0) {
+                state.labelPrinting.selected.set(productId, Math.max(1, Math.round(Number(state.labelPrinting.selected.get(productId) || 1))));
+            }
+        });
+        syncLabelPrintRowStates();
+        syncLabelPrintSummary();
+    };
+
+    const selectAllLabelProducts = async () => {
+        if (!urls.labelProducts) return;
+
+        try {
+            const params = new URLSearchParams();
+            params.set('all', '1');
+            params.set('per_page', '5000');
+            if (state.labelPrinting.search) {
+                params.set('q', state.labelPrinting.search);
+            }
+
+            const payload = await fetchJson(`${urls.labelProducts}?${params.toString()}`);
+            const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+            rows.forEach((row) => {
+                const productId = Number(row?.id || 0);
+                if (productId > 0) {
+                    state.labelPrinting.selected.set(productId, Math.max(1, Math.round(Number(state.labelPrinting.selected.get(productId) || 1))));
+                }
+            });
+            syncLabelPrintRowStates();
+            syncLabelPrintSummary();
+            notify('success', `${rows.length} productos agregados a la seleccion de etiquetas.`);
+        } catch (error) {
+            notify('error', error instanceof Error ? error.message : 'No se pudieron seleccionar todos los productos.');
+        }
+    };
+
+    const openBrowserLabelPrint = async (payload) => {
+        const response = await fetch(urls.labelPrint, {
+            method: 'POST',
+            headers: {
+                Accept: 'text/html',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(String(data?.message || 'No se pudo generar la impresion de etiquetas.'));
+        }
+
+        const html = await response.text();
+        const printWindow = window.open('', '_blank', 'noopener,noreferrer,width=960,height=760');
+        if (!printWindow) {
+            throw new Error('El navegador bloqueo la ventana de impresion. Permite popups para continuar.');
+        }
+
+        printWindow.document.open();
+        printWindow.document.write(html);
+        printWindow.document.close();
+        printWindow.focus();
+        printWindow.print();
+    };
+
+    const buildLabelPrintConfig = (baseConfig, priceMode = null) => {
+        if (!priceMode) {
+            return baseConfig || null;
+        }
+
+        const safeConfig = baseConfig && typeof baseConfig === 'object' ? baseConfig : {};
+        const safeContent = safeConfig.contenido && typeof safeConfig.contenido === 'object'
+            ? safeConfig.contenido
+            : {};
+
+        return {
+            ...safeConfig,
+            contenido: {
+                ...safeContent,
+                precio_modo: normalizeLabelPriceMode(priceMode),
+            },
+        };
+    };
+
+    const executeLabelPrint = async (items, options = {}) => {
+        const selection = Array.isArray(items) ? items : [];
+        if (!selection.length) {
+            notify('warning', 'Selecciona al menos un producto para imprimir etiquetas.');
+            return;
+        }
+
+        if (labelPrint.print instanceof HTMLButtonElement) {
+            labelPrint.print.disabled = true;
+        }
+
+        const statusData = await refreshLabelPrintingStatus({ silent: true });
+        if (!canUseLabelPrinting(statusData)) {
+            notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
+            updateLabelStatusMessage(String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'), 'error');
+            syncLabelPrintSummary();
+            return;
+        }
+
+        const payload = {
+            formato: String(statusData?.format || 'a4'),
+            items: selection,
+            config: buildLabelPrintConfig(statusData?.config || null, options?.priceMode || null),
         };
 
-        input.addEventListener('pointerdown', markPointer);
-        input.addEventListener('touchstart', markPointer, { passive: true });
+        if (String(statusData?.format || 'a4') === 'a4') {
+            await openBrowserLabelPrint(payload);
+            notify('success', 'Vista A4 generada para imprimir etiquetas.');
+            syncLabelPrintSummary();
+            return;
+        }
 
-        input.addEventListener('focus', () => {
-            if (!pointerTriggered) {
-                return;
-            }
-            pointerTriggered = false;
-            input.value = '';
-            input.dispatchEvent(new Event('input', { bubbles: true }));
+        const response = await fetchJson(urls.labelPrint, {
+            method: 'POST',
+            payload,
         });
-
-        input.addEventListener('blur', () => {
-            pointerTriggered = false;
-            if (String(input.value || '').trim() !== '') {
-                return;
-            }
-
-            input.value = zeroValueForInput(input);
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-        });
+        notify('success', String(response?.message || 'Etiquetas enviadas a la impresora.'));
+        syncLabelPrintSummary();
     };
 
-    const formatMoney = (value, decimals = 2) => Number(value || 0).toLocaleString('es-VE', {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-    });
+    const openLabelModal = async () => {
+        if (!labelModal) return;
+        const statusData = await refreshLabelPrintingStatus();
+        if (!canUseLabelPrinting(statusData)) {
+            notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
+            return;
+        }
+
+        resetLabelPrintingState();
+        await loadLabelProducts();
+        syncSearchScannerAvailability();
+        syncLabelFullscreenButton();
+        labelModal.show();
+    };
+
+    const printSingleLabel = async (productId) => {
+        const id = Number(productId || 0);
+        if (id <= 0) {
+            return;
+        }
+
+        const row = state.rows.get(id) || null;
+        if (!row || row.activo === false) {
+            notify('warning', 'Solo puedes imprimir etiquetas de productos activos.');
+            return;
+        }
+
+        const statusData = await refreshLabelPrintingStatus({ silent: true });
+        if (!canUseLabelPrinting(statusData)) {
+            notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
+            return;
+        }
+
+        const output = resolveLabelOutputText(statusData);
+        const priceMode = await chooseLabelPriceMode({
+            title: 'Imprimir etiqueta',
+            text: `Se imprimira una etiqueta para ${String(row.nombre || 'el producto')} usando la plantilla ${output}. Elige como se mostrara el precio.`,
+            defaultMode: statusData?.config?.contenido?.precio_modo || 'moneda_registrada',
+            productCurrency: row.moneda || '',
+            confirmButtonText: 'Imprimir',
+        });
+        if (!priceMode) {
+            return;
+        }
+
+        try {
+            await executeLabelPrint([{ producto_id: id, cantidad: 1 }], { priceMode });
+        } catch (error) {
+            notify('error', error instanceof Error ? error.message : 'No se pudo imprimir la etiqueta del producto.');
+        }
+    };
+
+    const printSelectedLabelProducts = async () => {
+        const items = selectedLabelItemsPayload();
+        if (!items.length) {
+            notify('warning', 'Selecciona al menos un producto para imprimir etiquetas.');
+            return;
+        }
+
+        const totalLabels = items.reduce((sum, item) => sum + Math.max(1, Math.round(Number(item?.cantidad || 1))), 0);
+        const priceMode = await chooseLabelPriceMode({
+            title: 'Imprimir etiquetas',
+            text: `Se imprimiran ${totalLabels} etiquetas para ${items.length} productos. Elige como se mostrara el precio.`,
+            defaultMode: state.labelPrinting.status?.config?.contenido?.precio_modo || 'moneda_registrada',
+            confirmButtonText: 'Imprimir',
+        });
+        if (!priceMode) {
+            return;
+        }
+
+        try {
+            await executeLabelPrint(items, { priceMode });
+            labelModal?.hide();
+        } catch (error) {
+            syncLabelPrintSummary();
+            notify('error', error instanceof Error ? error.message : 'No se pudieron imprimir las etiquetas seleccionadas.');
+        }
+    };
 
     const findTaxPercent = () => {
         if (!(form.impuesto instanceof HTMLSelectElement)) return 0;
@@ -700,7 +1740,7 @@ if (root) {
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label mb-1">Cantidad</label>
-                    <input type="number" step="0.0001" min="0.0001" class="form-control js-producto-comp-cantidad" value="${e(data.cantidad ?? '')}" placeholder="1.0000">
+                    <input type="number" step="1" min="1" class="form-control js-producto-comp-cantidad" value="${e(data.cantidad ?? '')}" placeholder="1">
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label mb-1">Merma %</label>
@@ -714,6 +1754,10 @@ if (root) {
             </div>
         `;
         form.componentesRows.append(row);
+        syncComponentRowQuantityInput(row, {
+            id: data.producto_componente_id ?? null,
+            unidad: data.componente_unidad ?? null,
+        }, data.cantidad ?? null);
     };
 
     const proveedorSelectOptions = (selectedId = null) => {
@@ -727,12 +1771,21 @@ if (root) {
     const proveedorCurrencyOptions = (selectedCode = 'USD') => {
         const rows = Array.isArray(state.options.monedas) && state.options.monedas.length
             ? state.options.monedas
-            : [{ codigo: 'USD', label: 'USD' }];
-        return rows.map((item) => {
-            const code = String(item.codigo || item.label || 'USD').toUpperCase();
-            const selected = code === String(selectedCode || 'USD').toUpperCase() ? 'selected' : '';
+            : [{ codigo: 'VES', label: 'VES' }];
+        const fallbackCode = String(rows[0]?.codigo || rows[0]?.label || 'VES').toUpperCase();
+        const normalizedSelected = String(selectedCode || fallbackCode).toUpperCase();
+        const hasSelected = rows.some((item) => String(item.codigo || item.label || fallbackCode).toUpperCase() === normalizedSelected);
+        const options = rows.map((item) => {
+            const code = String(item.codigo || item.label || fallbackCode).toUpperCase();
+            const selected = code === normalizedSelected ? 'selected' : '';
             return `<option value="${e(code)}" ${selected}>${e(code)}</option>`;
-        }).join('');
+        });
+
+        if (!hasSelected && normalizedSelected !== '') {
+            options.push(`<option value="${e(normalizedSelected)}" selected>${e(normalizedSelected)} (Registrada)</option>`);
+        }
+
+        return options.join('');
     };
 
     const addProveedorRow = (data = {}) => {
@@ -771,7 +1824,7 @@ if (root) {
                 <div class="col-6 col-md-4 col-lg-1">
                     <label class="form-label mb-1">Moneda</label>
                     <select class="form-select js-producto-prov-moneda">
-                        ${proveedorCurrencyOptions(data.moneda ?? 'USD')}
+                        ${proveedorCurrencyOptions(data.moneda ?? (state.options.monedas?.[0]?.codigo || 'VES'))}
                     </select>
                 </div>
                 <div class="col-6 col-md-4 col-lg-1">
@@ -817,7 +1870,7 @@ if (root) {
 
         if (Array.isArray(state.options.proveedores) && state.options.proveedores.length) {
             addProveedorRow({
-                moneda: 'USD',
+                moneda: String(state.options.monedas?.[0]?.codigo || 'VES'),
                 es_principal: false,
                 activo: true,
             });
@@ -855,7 +1908,7 @@ if (root) {
                     <span class="input-group-text">Precio</span>
                     <input
                         type="number"
-                        step="0.0001"
+                        step="0.01"
                         min="0"
                         class="form-control js-producto-price-item"
                         data-list-id="${lista.id}"
@@ -970,13 +2023,11 @@ if (root) {
         if (form.modo instanceof HTMLSelectElement) form.modo.value = 'stock_propio';
         if (form.unidad instanceof HTMLSelectElement) form.unidad.value = 'UND';
         if (form.moneda instanceof HTMLSelectElement) form.moneda.value = 'VES';
-        if (form.costoBase instanceof HTMLInputElement) form.costoBase.value = '0.0000';
+        syncPriceInputs({ cost: 0, price: 0 });
         if (form.margenGanancia instanceof HTMLInputElement) form.margenGanancia.value = '0.00';
         if (form.redondear instanceof HTMLInputElement) form.redondear.checked = false;
         if (form.redondeoPrecision instanceof HTMLSelectElement) form.redondeoPrecision.value = '0.01';
-        if (form.precioBase instanceof HTMLInputElement) form.precioBase.value = '0.0000';
-        if (form.stockMin instanceof HTMLInputElement) form.stockMin.value = '0.0000';
-        if (form.stockMax instanceof HTMLInputElement) form.stockMax.value = '';
+        syncProductStockInputs('UND', { min: 0, max: null });
         if (form.activo instanceof HTMLInputElement) form.activo.checked = true;
         if (form.imagenDefault instanceof HTMLInputElement) form.imagenDefault.checked = false;
 
@@ -1026,6 +2077,8 @@ if (root) {
         fillSelectOptions(form.impuesto, state.options.impuestos, null, 'Sin impuesto');
         fillUnitOptions('UND');
         fillCurrencyOptions('VES');
+        syncProductStockInputs('UND', { min: 0, max: null });
+        syncPriceInputs({ cost: form.costoBase?.value || 0, price: form.precioBase?.value || 0 });
         renderPreciosRows(new Map());
         recalculatePricing();
     };
@@ -1222,13 +2275,11 @@ if (root) {
             if (form.tipo instanceof HTMLSelectElement) form.tipo.value = String(data.tipo_producto || 'simple');
             if (form.modo instanceof HTMLSelectElement) form.modo.value = String(data.modo_composicion || 'stock_propio');
             if (form.moneda instanceof HTMLSelectElement) form.moneda.value = productCurrency;
-            if (form.costoBase instanceof HTMLInputElement) form.costoBase.value = String(data.costo_base || '0.0000');
+            syncPriceInputs({ cost: data.costo_base ?? 0, price: data.precio_base ?? 0 });
             if (form.margenGanancia instanceof HTMLInputElement) form.margenGanancia.value = String(data.margen_ganancia_pct || '0.0000');
             if (form.redondear instanceof HTMLInputElement) form.redondear.checked = Boolean(data.redondear_precio);
             if (form.redondeoPrecision instanceof HTMLSelectElement) form.redondeoPrecision.value = String(data.redondeo_precision || '0.01');
-            if (form.precioBase instanceof HTMLInputElement) form.precioBase.value = String(data.precio_base || '0.0000');
-            if (form.stockMin instanceof HTMLInputElement) form.stockMin.value = String(data.stock_min || '0.0000');
-            if (form.stockMax instanceof HTMLInputElement) form.stockMax.value = String(data.stock_max || '');
+            syncProductStockInputs(data.unidad || 'UND', { min: data.stock_min ?? 0, max: data.stock_max ?? null });
             if (form.descripcion instanceof HTMLTextAreaElement) form.descripcion.value = String(data.descripcion || '');
             if (form.activo instanceof HTMLInputElement) form.activo.checked = Boolean(data.activo);
             if (form.imagenDefault instanceof HTMLInputElement) form.imagenDefault.checked = false;
@@ -1269,7 +2320,7 @@ if (root) {
         }
     };
 
-    const openViewModal = (id) => {
+    const openViewModal = async (id) => {
         if (!viewModal) return;
         const productId = Number(id || 0);
         if (productId <= 0) {
@@ -1309,7 +2360,48 @@ if (root) {
             productView.description.textContent = description !== '' ? description : 'Sin descripcion registrada.';
         }
 
+        state.currentViewProduct = {
+            ...row,
+            proveedores: [],
+        };
+        renderProductProviders(state.currentViewProduct, row);
         viewModal.show();
+
+        try {
+            const response = await fetch(routeWithId(urls.show, productId), {
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            if (!response.ok) {
+                throw new Error('show_error');
+            }
+
+            const payload = await response.json();
+            const data = payload?.data || null;
+            if (!data) {
+                throw new Error('missing_data');
+            }
+
+            state.currentViewProduct = {
+                ...row,
+                ...data,
+                precio_base_label: row.precio_base_label,
+                precio_ves_label: row.precio_ves_label,
+                stock_disponible_label: row.stock_disponible_label,
+                stock_total_label: row.stock_total_label,
+            };
+
+            if (productView.description instanceof HTMLElement) {
+                const description = String(data.descripcion || '').trim();
+                productView.description.textContent = description !== '' ? description : 'Sin descripcion registrada.';
+            }
+
+            renderProductProviders(state.currentViewProduct, row);
+        } catch {
+            notify('warning', 'No se pudieron cargar los proveedores del producto.');
+        }
     };
 
     const submitForm = async () => {
@@ -1365,16 +2457,19 @@ if (root) {
         }
     };
 
-    const deleteProduct = async (id) => {
+    const requestDeleteProduct = async (id) => {
         const productId = Number(id || 0);
         if (productId <= 0) {
-            return;
+            return {
+                status: 'error',
+                id: productId,
+                name: 'Producto',
+                message: 'Producto invalido.',
+            };
         }
 
-        const confirmed = await confirmAction('Eliminar producto', 'Esta accion eliminara el producto seleccionado.');
-        if (!confirmed) {
-            return;
-        }
+        const row = state.rows.get(productId) || state.selectedProducts.get(productId) || null;
+        const name = String(row?.nombre || `Producto #${productId}`);
 
         try {
             const response = await fetch(routeWithId(urls.destroy, productId), {
@@ -1386,16 +2481,518 @@ if (root) {
                 },
             });
             const payload = await response.json().catch(() => ({}));
-            if (!response.ok || payload?.ok === false) {
-                notify('error', payload?.message || 'No se pudo eliminar el producto.');
-                return;
+            if (response.status === 409) {
+                return {
+                    status: 'blocked',
+                    id: productId,
+                    name,
+                    message: String(payload?.message || 'No se pudo eliminar el producto.'),
+                    relations: Array.isArray(payload?.relations) ? payload.relations : [],
+                    canDeactivate: Boolean(payload?.can_deactivate),
+                };
             }
 
-            notify('success', payload?.message || 'Producto eliminado.');
-            await loadProducts();
+            if (!response.ok || payload?.ok === false) {
+                return {
+                    status: 'error',
+                    id: productId,
+                    name,
+                    message: String(payload?.message || 'No se pudo eliminar el producto.'),
+                };
+            }
+
+            return {
+                status: 'deleted',
+                id: productId,
+                name,
+                message: String(payload?.message || 'Producto eliminado.'),
+            };
         } catch {
-            notify('error', 'Error de conexion al eliminar el producto.');
+            return {
+                status: 'error',
+                id: productId,
+                name,
+                message: 'Error de conexion al eliminar el producto.',
+            };
         }
+    };
+
+    const requestDeactivateProduct = async (id) => {
+        const productId = Number(id || 0);
+        if (productId <= 0 || urls.deactivate === '') {
+            return {
+                status: 'error',
+                id: productId,
+                name: 'Producto',
+                message: 'Producto invalido.',
+            };
+        }
+
+        const row = state.rows.get(productId) || state.selectedProducts.get(productId) || null;
+        const name = String(row?.nombre || `Producto #${productId}`);
+
+        try {
+            const response = await fetch(routeWithId(urls.deactivate, productId), {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || payload?.ok === false) {
+                return {
+                    status: 'error',
+                    id: productId,
+                    name,
+                    message: String(payload?.message || 'No se pudo desactivar el producto.'),
+                };
+            }
+
+            return {
+                status: 'deactivated',
+                id: productId,
+                name,
+                message: String(payload?.message || 'Producto desactivado.'),
+            };
+        } catch {
+            return {
+                status: 'error',
+                id: productId,
+                name,
+                message: 'Error de conexion al desactivar el producto.',
+            };
+        }
+    };
+
+    const showBulkDeleteSummary = (summary) => {
+        const deletedCount = summary.deleted.length;
+        const deactivatedCount = summary.deactivated.length;
+        const blockedCount = summary.blocked.length;
+        const errorCount = summary.errors.length;
+
+        if (blockedCount === 0 && errorCount === 0 && deactivatedCount === 0) {
+            notify('success', deletedCount === 1
+                ? 'Producto eliminado correctamente.'
+                : `${deletedCount} productos eliminados correctamente.`);
+            return;
+        }
+
+        const lines = [];
+        if (deletedCount > 0) {
+            lines.push(`Eliminados: ${deletedCount}`);
+        }
+        if (deactivatedCount > 0) {
+            lines.push(`Desactivados: ${deactivatedCount}`);
+        }
+        if (blockedCount > 0) {
+            lines.push(`Bloqueados: ${blockedCount}`);
+        }
+        if (errorCount > 0) {
+            lines.push(`Errores: ${errorCount}`);
+        }
+
+        const blockedLines = summary.blocked.slice(0, 3).map((item) => {
+            const relationLabels = Array.isArray(item?.relations)
+                ? item.relations
+                    .map((relation) => String(relation?.label || '').trim())
+                    .filter((label) => label !== '')
+                : [];
+
+            return relationLabels.length
+                ? `${item.name}: ${relationLabels.join(', ')}`
+                : `${item.name}: ${item.message}`;
+        });
+        const errorLines = summary.errors.slice(0, 2).map((item) => `${item.name}: ${item.message}`);
+
+        let message = lines.join('\n');
+        if (blockedLines.length) {
+            message += `\n\nBloqueados:\n- ${blockedLines.join('\n- ')}`;
+        }
+        if (errorLines.length) {
+            message += `\n\nErrores:\n- ${errorLines.join('\n- ')}`;
+        }
+
+        showMessageModal(
+            errorCount > 0 || blockedCount > 0 ? 'warning' : 'success',
+            'Resultado de la eliminacion multiple',
+            message
+        );
+    };
+
+    const deleteSelectedProducts = async () => {
+        const selectedIds = getSelectedProductIds();
+        if (!selectedIds.length) {
+            notify('warning', 'Selecciona al menos un producto para eliminar.');
+            return;
+        }
+
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar productos seleccionados',
+            text: `Esta accion intentara eliminar ${selectedIds.length} producto(s) de forma permanente.\n\nSeleccionados: ${productSelectionPreview(selectedIds)}`,
+            keyword: 'CONFIRMAR',
+            confirmButtonText: 'Eliminar seleccionados',
+        });
+        if (!confirmed) {
+            return;
+        }
+
+        const summary = {
+            deleted: [],
+            blocked: [],
+            deactivated: [],
+            errors: [],
+        };
+
+        state.bulkDeleteBusy = true;
+        syncProductSelectionState();
+
+        try {
+            for (const productId of selectedIds) {
+                const result = await requestDeleteProduct(productId);
+                if (result.status === 'deleted') {
+                    summary.deleted.push(result);
+                    clearSelectedProducts([productId]);
+                    continue;
+                }
+
+                if (result.status === 'blocked') {
+                    summary.blocked.push(result);
+                    continue;
+                }
+
+                summary.errors.push(result);
+            }
+
+            const blockedActiveIds = summary.blocked
+                .filter((item) => item.canDeactivate)
+                .map((item) => Number(item.id || 0))
+                .filter((id) => id > 0);
+
+            if (blockedActiveIds.length) {
+                const deactivate = await confirmAction(
+                    'Algunos productos no se pudieron eliminar',
+                    `Se eliminaron ${summary.deleted.length} producto(s) y ${summary.blocked.length} quedaron bloqueados por integridad.\n\nBloqueados activos: ${productSelectionPreview(blockedActiveIds)}\n\nSi lo deseas, puedo desactivar ahora los que siguen activos.`
+                );
+
+                if (deactivate) {
+                    for (const productId of blockedActiveIds) {
+                        const result = await requestDeactivateProduct(productId);
+                        if (result.status === 'deactivated') {
+                            summary.deactivated.push(result);
+                            clearSelectedProducts([productId]);
+                            continue;
+                        }
+
+                        summary.errors.push(result);
+                    }
+                }
+            }
+        } finally {
+            state.bulkDeleteBusy = false;
+            syncProductSelectionState();
+        }
+
+        const affectedIds = new Set([
+            ...summary.deleted.map((item) => Number(item.id || 0)),
+            ...summary.deactivated.map((item) => Number(item.id || 0)),
+        ]);
+        if (
+            affectedIds.size > 0
+            && viewModalEl?.classList.contains('show')
+            && affectedIds.has(Number(state.currentViewProduct?.id || 0))
+        ) {
+            viewModal.hide();
+        }
+
+        await loadProducts();
+        showBulkDeleteSummary(summary);
+    };
+
+    const deleteProduct = async (id) => {
+        const productId = Number(id || 0);
+        if (productId <= 0) {
+            return;
+        }
+
+        const row = state.rows.get(productId) || state.selectedProducts.get(productId) || null;
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar producto',
+            text: `Esta accion intentara eliminar ${String(row?.nombre || 'el producto')} de forma permanente.`,
+            keyword: 'CONFIRMAR',
+            confirmButtonText: 'Eliminar',
+        });
+        if (!confirmed) {
+            return;
+        }
+
+        const result = await requestDeleteProduct(productId);
+        if (result.status === 'blocked') {
+            const relationDetail = productRelationDetail(result.relations);
+            if (!result.canDeactivate) {
+                notify('error', `${result.message}${relationDetail}`);
+                return;
+            }
+            const deactivate = await confirmAction(
+                'No se puede eliminar',
+                `${result.message}${relationDetail}\n\nSi lo deseas, puedes desactivarlo ahora mismo para mantener la integridad de los datos.`
+            );
+            if (deactivate) {
+                await deactivateProduct(productId);
+            }
+            return;
+        }
+
+        if (result.status !== 'deleted') {
+            notify('error', result.message);
+            return;
+        }
+
+        clearSelectedProducts([productId]);
+        notify('success', result.message || 'Producto eliminado.');
+        await loadProducts();
+        if (
+            viewModalEl?.classList.contains('show')
+            && Number(state.currentViewProduct?.id || 0) === productId
+        ) {
+            viewModal.hide();
+        }
+    };
+
+    const deactivateProduct = async (id) => {
+        const productId = Number(id || 0);
+        if (productId <= 0 || urls.deactivate === '') {
+            return;
+        }
+
+        const result = await requestDeactivateProduct(productId);
+        if (result.status !== 'deactivated') {
+            notify('error', result.message || 'No se pudo desactivar el producto.');
+            return;
+        }
+
+        clearSelectedProducts([productId]);
+        notify('success', result.message || 'Producto desactivado.');
+        await loadProducts();
+        if (viewModalEl?.classList.contains('show')) {
+            viewModal.hide();
+        }
+    };
+
+    const providerWhatsappNumber = (provider) => {
+        const digits = String(provider?.proveedor_telefono || '').replace(/\D+/g, '');
+        if (digits === '') return '';
+        if (digits.startsWith('00')) return digits.slice(2);
+        if (digits.startsWith('58')) return digits;
+        if (digits.startsWith('0') && digits.length === 11) return `58${digits.slice(1)}`;
+        if (digits.length === 10) return `58${digits}`;
+        return digits;
+    };
+
+    const renderProductProviders = (product, row) => {
+        if (!(productView.providersList instanceof HTMLElement)) return;
+
+        const providers = Array.isArray(product?.proveedores) ? product.proveedores : [];
+        if (productView.providersCount instanceof HTMLElement) {
+            productView.providersCount.textContent = `${providers.length}`;
+        }
+
+        if (!providers.length) {
+            productView.providersList.innerHTML = '<div class="products-inline-empty mb-0">Sin proveedores asociados.</div>';
+            return;
+        }
+
+        productView.providersList.innerHTML = providers.map((provider) => {
+            const hasPhone = providerWhatsappNumber(provider) !== '';
+            const principalChip = provider.es_principal ? '<span class="products-mobile-chip product-provider-chip is-primary">Principal</span>' : '';
+            const activeChip = `<span class="products-mobile-chip product-provider-chip ${provider.activo ? 'is-active' : 'is-inactive'}">${provider.activo ? 'Activo' : 'Inactivo'}</span>`;
+            const phone = String(provider.proveedor_telefono || '').trim();
+            const email = String(provider.proveedor_email || '').trim();
+            const cost = `${e(provider.moneda || row?.moneda || 'VES')} ${e(n(provider.costo_referencia || 0, 2))}`;
+
+            return `
+                <article class="product-provider-card">
+                    <div class="product-provider-card-head">
+                        <div>
+                            <strong>${e(provider.proveedor_razon_social || 'Proveedor')}</strong>
+                            <small>${e(provider.proveedor_rif || 'Sin RIF registrado')}</small>
+                        </div>
+                        <div class="product-provider-card-chips">
+                            ${principalChip}
+                            ${activeChip}
+                        </div>
+                    </div>
+                    <div class="product-provider-card-grid">
+                        <div>
+                            <span>Codigo proveedor</span>
+                            <strong>${e(provider.codigo_proveedor || 'No registrado')}</strong>
+                        </div>
+                        <div>
+                            <span>Costo ref.</span>
+                            <strong>${cost}</strong>
+                        </div>
+                        <div>
+                            <span>Entrega</span>
+                            <strong>${provider.plazo_entrega_dias !== null ? `${e(provider.plazo_entrega_dias)} dias` : 'Sin plazo'}</strong>
+                        </div>
+                        <div>
+                            <span>Telefono</span>
+                            <strong>${e(phone || 'Sin telefono')}</strong>
+                        </div>
+                        <div>
+                            <span>Email</span>
+                            <strong>${e(email || 'Sin correo')}</strong>
+                        </div>
+                    </div>
+                    ${hasPhone ? `
+                        <div class="product-provider-card-actions">
+                            <button
+                                type="button"
+                                class="btn page-btn-primary btn-icon-only js-product-provider-whatsapp"
+                                data-provider-id="${e(provider.proveedor_id)}"
+                                title="Contactar por WhatsApp"
+                                aria-label="Contactar por WhatsApp"
+                            >
+                                <i class="bi bi-whatsapp" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                    ` : ''}
+                </article>
+            `;
+        }).join('');
+    };
+
+    const setWhatsappMode = (mode) => {
+        state.whatsappMode = mode === 'custom' ? 'custom' : 'request';
+        whatsapp.modes.forEach((button) => {
+            if (!(button instanceof HTMLButtonElement)) return;
+            button.classList.toggle('is-active', String(button.dataset.mode || '') === state.whatsappMode);
+        });
+        whatsapp.panes.forEach((pane) => {
+            if (!(pane instanceof HTMLElement)) return;
+            pane.classList.toggle('d-none', String(pane.dataset.pane || '') !== state.whatsappMode);
+        });
+    };
+
+    const resetWhatsappComposer = () => {
+        state.whatsappProvider = null;
+        setWhatsappMode('request');
+        if (whatsapp.qty instanceof HTMLInputElement) whatsapp.qty.value = '';
+        if (whatsapp.note instanceof HTMLInputElement) whatsapp.note.value = '';
+        if (whatsapp.custom instanceof HTMLTextAreaElement) whatsapp.custom.value = '';
+        if (whatsapp.providerName instanceof HTMLElement) whatsapp.providerName.textContent = 'Proveedor';
+        if (whatsapp.providerMeta instanceof HTMLElement) whatsapp.providerMeta.textContent = 'Sin telefono registrado.';
+    };
+
+    const openWhatsappModal = (provider, product) => {
+        const whatsappNumber = providerWhatsappNumber(provider);
+        if (whatsappNumber === '') {
+            notify('warning', 'Este proveedor no tiene telefono valido para WhatsApp.');
+            return;
+        }
+
+        state.whatsappProvider = {
+            ...provider,
+            whatsapp_number: whatsappNumber,
+        };
+        state.currentViewProduct = product || state.currentViewProduct;
+
+        if (whatsapp.providerName instanceof HTMLElement) {
+            whatsapp.providerName.textContent = String(provider.proveedor_razon_social || 'Proveedor');
+        }
+        if (whatsapp.providerMeta instanceof HTMLElement) {
+            const metaParts = [
+                String(provider.proveedor_telefono || 'Sin telefono'),
+                String(provider.proveedor_email || '').trim(),
+                String(product?.nombre || 'Producto'),
+            ].filter((value) => String(value || '').trim() !== '');
+            whatsapp.providerMeta.textContent = metaParts.join(' · ');
+        }
+
+        setWhatsappMode('request');
+        if (whatsapp.qty instanceof HTMLInputElement) {
+            whatsapp.qty.value = '1';
+        }
+        if (whatsapp.note instanceof HTMLInputElement) {
+            whatsapp.note.value = '';
+        }
+        if (whatsapp.custom instanceof HTMLTextAreaElement) {
+            whatsapp.custom.value = '';
+        }
+        whatsappModal?.show();
+    };
+
+    const buildWhatsappRequestMessage = (provider, product, quantity, note) => {
+        const unit = String(product?.unidad || 'UND').trim() || 'UND';
+        const lines = [
+            `Hola *${String(provider?.proveedor_razon_social || 'proveedor').trim()}*,`,
+            '',
+            '👋 Saludos. Necesitamos gestionar una reposicion de inventario.',
+            '',
+            `📦 *Producto:* ${String(product?.nombre || '').trim()}`,
+            `🏷️ *SKU:* ${String(product?.sku || '').trim() || 'Sin SKU'}`,
+            `📊 *Stock disponible actual:* ${String(product?.stock_disponible_label || product?.stock_total_label || '0,00')} ${unit}`,
+            `🔢 *Cantidad solicitada:* ${n(quantity, 4)} ${unit}`,
+            `💱 *Moneda de calculo:* ${String(product?.moneda || 'VES').trim()}`,
+            `💵 *Precio base:* ${String(product?.moneda || 'VES').trim()} ${String(product?.precio_base_label || '0,00')}`,
+        ];
+
+        if (String(provider?.codigo_proveedor || '').trim() !== '') {
+            lines.push(`🧾 *Codigo proveedor:* ${String(provider.codigo_proveedor).trim()}`);
+        }
+        if (String(note || '').trim() !== '') {
+            lines.push(`📝 *Nota:* ${String(note).trim()}`);
+        }
+
+        lines.push('', 'Agradecemos confirmar disponibilidad y tiempo estimado de entrega.', '', 'Gracias.');
+        return lines.join('\n');
+    };
+
+    const buildWhatsappCustomMessage = (provider, product, customMessage) => [
+        `Hola *${String(provider?.proveedor_razon_social || 'proveedor').trim()}*,`,
+        '',
+        '👋 Te contactamos desde administracion para el siguiente producto:',
+        '',
+        `📦 *Producto:* ${String(product?.nombre || '').trim()}`,
+        `🏷️ *SKU:* ${String(product?.sku || '').trim() || 'Sin SKU'}`,
+        '',
+        `✍️ *Mensaje:* ${String(customMessage || '').trim()}`,
+        '',
+        'Quedamos atentos. Gracias.',
+    ].join('\n');
+
+    const sendWhatsappMessage = () => {
+        const provider = state.whatsappProvider;
+        const product = state.currentViewProduct;
+        if (!provider || !product) {
+            notify('warning', 'No se encontro el proveedor o producto para enviar el mensaje.');
+            return;
+        }
+
+        let message = '';
+        if (state.whatsappMode === 'custom') {
+            const customText = String(whatsapp.custom?.value || '').trim();
+            if (customText === '') {
+                notify('warning', 'Escribe el mensaje que deseas enviar al proveedor.');
+                return;
+            }
+            message = buildWhatsappCustomMessage(provider, product, customText);
+        } else {
+            const quantity = Number(String(whatsapp.qty?.value || '0').replace(',', '.'));
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+                notify('warning', 'Indica una cantidad valida para solicitar reposicion.');
+                return;
+            }
+            message = buildWhatsappRequestMessage(provider, product, quantity, String(whatsapp.note?.value || ''));
+        }
+
+        window.open(
+            `https://wa.me/${encodeURIComponent(String(provider.whatsapp_number || ''))}?text=${encodeURIComponent(message)}`,
+            '_blank',
+            'noopener,noreferrer'
+        );
+        whatsappModal?.hide();
     };
 
     const barcodeFormats = [
@@ -1412,7 +3009,28 @@ if (root) {
         'data_matrix',
         'pdf417',
     ];
-    const isMobileScannerView = () => window.matchMedia('(max-width: 767.98px)').matches;
+    const isScannerSearchDevice = () => {
+        const viewportWidth = Number(window.innerWidth || document.documentElement?.clientWidth || 0);
+        const viewportHeight = Number(window.innerHeight || document.documentElement?.clientHeight || 0);
+        const shortSide = Math.min(viewportWidth || 0, viewportHeight || 0);
+        const coarsePointer = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+        const touchPoints = Number(navigator.maxTouchPoints || navigator.msMaxTouchPoints || 0);
+        return (coarsePointer || touchPoints > 0) && shortSide > 0 && shortSide <= 1024;
+    };
+
+    const syncSearchScannerAvailability = () => {
+        const enabled = isScannerSearchDevice();
+        root.classList.toggle('is-search-scanner-enabled', enabled);
+        labelModalEl?.classList.toggle('is-search-scanner-enabled', enabled);
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.disabled = !enabled;
+            ui.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+        if (labelPrint.searchScanner instanceof HTMLButtonElement) {
+            labelPrint.searchScanner.disabled = !enabled;
+            labelPrint.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+    };
 
     const setScannerStatus = (message, mode = 'info') => {
         if (!(scanner.status instanceof HTMLElement)) return;
@@ -1533,7 +3151,7 @@ if (root) {
         stopScanner();
 
         try {
-            const preferRearCamera = isMobileScannerView();
+            const preferRearCamera = isScannerSearchDevice();
             const selectedCamera = preferRearCamera
                 ? ''
                 : (scanner.camera instanceof HTMLSelectElement ? String(scanner.camera.value || '') : '');
@@ -1597,13 +3215,6 @@ if (root) {
     };
 
     const bindEvents = () => {
-        [
-            form.costoBase,
-            form.margenGanancia,
-            form.stockMin,
-            form.stockMax,
-        ].forEach((input) => attachPointerAutoClearNumberInput(input));
-
         if (ui.search instanceof HTMLInputElement) {
             ui.search.addEventListener('input', () => {
                 if (state.searchTimeout) {
@@ -1623,9 +3234,59 @@ if (root) {
             });
         }
 
+        if (ui.labelsOpen instanceof HTMLButtonElement) {
+            ui.labelsOpen.addEventListener('click', () => {
+                openLabelModal();
+            });
+        }
+
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
+        if (ui.selectPage instanceof HTMLButtonElement) {
+            ui.selectPage.addEventListener('click', () => {
+                selectVisibleProducts();
+            });
+        }
+
+        if (ui.clearSelection instanceof HTMLButtonElement) {
+            ui.clearSelection.addEventListener('click', () => {
+                clearSelectedProducts();
+            });
+        }
+
+        if (ui.deleteSelected instanceof HTMLButtonElement) {
+            ui.deleteSelected.addEventListener('click', () => {
+                deleteSelectedProducts();
+            });
+        }
+
         if (ui.create instanceof HTMLButtonElement) {
             ui.create.addEventListener('click', () => {
                 openCreateModal();
+            });
+        }
+
+        if (ui.pageCheck instanceof HTMLInputElement) {
+            ui.pageCheck.addEventListener('change', () => {
+                const visibleIds = Array.from(state.rows.keys())
+                    .map((id) => Number(id || 0))
+                    .filter((id) => id > 0);
+
+                if (ui.pageCheck.checked) {
+                    selectVisibleProducts();
+                    return;
+                }
+
+                clearSelectedProducts(visibleIds);
             });
         }
 
@@ -1646,6 +3307,15 @@ if (root) {
             const target = event.target instanceof Element ? event.target : null;
             if (!target) return;
 
+            if (!target.closest('button, a, input, select, textarea, label, summary, [data-page]')) {
+                const selectable = target.closest('.js-product-selectable');
+                if (selectable instanceof HTMLElement && root.contains(selectable)) {
+                    const id = Number(selectable.dataset.id || 0);
+                    toggleProductSelection(id);
+                    return;
+                }
+            }
+
             const viewBtn = target.closest('.js-product-view');
             if (viewBtn instanceof HTMLElement) {
                 const id = Number(viewBtn.dataset.id || 0);
@@ -1660,12 +3330,45 @@ if (root) {
                 return;
             }
 
+            const printBtn = target.closest('.js-product-label-direct');
+            if (printBtn instanceof HTMLElement) {
+                const id = Number(printBtn.dataset.id || 0);
+                printSingleLabel(id);
+                return;
+            }
+
             const deleteBtn = target.closest('.js-product-delete');
             if (deleteBtn instanceof HTMLElement) {
                 const id = Number(deleteBtn.dataset.id || 0);
                 deleteProduct(id);
             }
         });
+
+        root.addEventListener('change', (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            if (!(target instanceof HTMLInputElement) || !target.classList.contains('js-product-check')) {
+                return;
+            }
+
+            const id = Number(target.dataset.id || 0);
+            toggleProductSelection(id, target.checked);
+        });
+
+        if (viewModalEl instanceof HTMLElement) {
+            viewModalEl.addEventListener('click', (event) => {
+                const button = event.target instanceof Element
+                    ? event.target.closest('.js-product-provider-whatsapp')
+                    : null;
+                if (!(button instanceof HTMLElement)) return;
+
+                const providerId = Number(button.dataset.providerId || 0);
+                const product = state.currentViewProduct;
+                const providers = Array.isArray(product?.proveedores) ? product.proveedores : [];
+                const provider = providers.find((item) => Number(item?.proveedor_id || 0) === providerId) || null;
+                if (!provider) return;
+                openWhatsappModal(provider, product);
+            });
+        }
 
         if (form.form instanceof HTMLFormElement) {
             form.form.addEventListener('submit', (event) => {
@@ -1688,6 +3391,15 @@ if (root) {
 
         if (form.moneda instanceof HTMLSelectElement) {
             form.moneda.addEventListener('change', recalculatePricing);
+        }
+
+        if (form.unidad instanceof HTMLSelectElement) {
+            form.unidad.addEventListener('change', () => {
+                syncProductStockInputs(form.unidad.value, {
+                    min: form.stockMin?.value || 0,
+                    max: form.stockMax?.value || null,
+                });
+            });
         }
 
         if (form.costoBase instanceof HTMLInputElement) {
@@ -1723,7 +3435,7 @@ if (root) {
         if (form.addProveedor instanceof HTMLButtonElement) {
             form.addProveedor.addEventListener('click', () => {
                 addProveedorRow({
-                    moneda: 'USD',
+                    moneda: String(state.options.monedas?.[0]?.codigo || 'VES'),
                     es_principal: false,
                     activo: true,
                 });
@@ -1738,6 +3450,15 @@ if (root) {
                 if (row instanceof HTMLElement) {
                     row.remove();
                 }
+            });
+
+            form.componentesRows.addEventListener('change', (event) => {
+                const select = event.target instanceof Element ? event.target.closest('.js-producto-comp-id') : null;
+                if (!(select instanceof HTMLSelectElement)) return;
+                const row = select.closest('.product-component-row');
+                if (!(row instanceof HTMLElement)) return;
+                const component = state.options.componentes.find((item) => Number(item.id) === Number(select.value || 0)) || null;
+                syncComponentRowQuantityInput(row, component);
             });
         }
 
@@ -1815,6 +3536,22 @@ if (root) {
             });
         }
 
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.addEventListener('click', () => {
+                if (!scannerModal) return;
+                scanner.targetInput = ui.search instanceof HTMLInputElement ? ui.search : null;
+                scannerModal.show();
+            });
+        }
+
+        if (labelPrint.searchScanner instanceof HTMLButtonElement) {
+            labelPrint.searchScanner.addEventListener('click', () => {
+                if (!scannerModal || labelPrint.searchScanner.disabled) return;
+                scanner.targetInput = labelPrint.search instanceof HTMLInputElement ? labelPrint.search : null;
+                scannerModal.show();
+            });
+        }
+
         if (scannerModalEl) {
             scannerModalEl.addEventListener('shown.bs.modal', async () => {
                 initDetector();
@@ -1860,12 +3597,184 @@ if (root) {
             });
         }
 
+        if (labelPrint.search instanceof HTMLInputElement) {
+            labelPrint.search.addEventListener('input', () => {
+                if (state.labelPrinting.searchTimeout) {
+                    window.clearTimeout(state.labelPrinting.searchTimeout);
+                }
+                state.labelPrinting.searchTimeout = window.setTimeout(() => {
+                    state.labelPrinting.search = String(labelPrint.search?.value || '').trim();
+                    state.labelPrinting.page = 1;
+                    loadLabelProducts();
+                }, 260);
+            });
+        }
+
+        if (labelPrint.refresh instanceof HTMLButtonElement) {
+            labelPrint.refresh.addEventListener('click', () => {
+                loadLabelProducts();
+            });
+        }
+
+        if (labelPrint.fullscreen instanceof HTMLButtonElement) {
+            labelPrint.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
+        if (labelPrint.selectPage instanceof HTMLButtonElement) {
+            labelPrint.selectPage.addEventListener('click', () => {
+                selectVisibleLabelProducts();
+            });
+        }
+
+        if (labelPrint.selectAll instanceof HTMLButtonElement) {
+            labelPrint.selectAll.addEventListener('click', () => {
+                selectAllLabelProducts();
+            });
+        }
+
+        if (labelPrint.clear instanceof HTMLButtonElement) {
+            labelPrint.clear.addEventListener('click', () => {
+                state.labelPrinting.selected.clear();
+                syncLabelPrintRowStates();
+                syncLabelPrintSummary();
+            });
+        }
+
+        if (labelPrint.pageCheck instanceof HTMLInputElement) {
+            labelPrint.pageCheck.addEventListener('change', () => {
+                if (labelPrint.pageCheck.checked) {
+                    selectVisibleLabelProducts();
+                    return;
+                }
+
+                state.labelPrinting.rows.forEach((row) => {
+                    state.labelPrinting.selected.delete(Number(row?.id || 0));
+                });
+                syncLabelPrintRowStates();
+                syncLabelPrintSummary();
+            });
+        }
+
+        if (labelPrint.pagination instanceof HTMLElement) {
+            labelPrint.pagination.addEventListener('click', (event) => {
+                const button = event.target instanceof Element ? event.target.closest('[data-label-page]') : null;
+                if (!(button instanceof HTMLElement)) return;
+                const page = Number(button.dataset.labelPage || 0);
+                if (!Number.isInteger(page) || page <= 0 || page === state.labelPrinting.page) {
+                    return;
+                }
+                state.labelPrinting.page = page;
+                loadLabelProducts();
+            });
+        }
+
+        if (labelModalEl instanceof HTMLElement) {
+            labelModalEl.addEventListener('change', (event) => {
+                const target = event.target instanceof HTMLElement ? event.target : null;
+                if (!target) return;
+
+                if (target.classList.contains('js-product-label-check') && target instanceof HTMLInputElement) {
+                    const id = Number(target.dataset.id || 0);
+                    if (id <= 0) return;
+                    toggleLabelProductSelection(id, target.checked);
+                    return;
+                }
+
+                if (target.classList.contains('js-product-label-qty') && target instanceof HTMLInputElement) {
+                    const id = Number(target.dataset.id || 0);
+                    if (id <= 0 || !state.labelPrinting.selected.has(id)) return;
+                    state.labelPrinting.selected.set(id, sanitizeLabelQuantity(target.value, state.labelPrinting.selected.get(id) || 1));
+                    syncLabelPrintRowStates();
+                    syncLabelPrintSummary();
+                }
+            });
+
+            labelModalEl.addEventListener('click', (event) => {
+                const target = event.target instanceof HTMLElement ? event.target : null;
+                if (!target) return;
+                if (target.closest('button, a, input, select, textarea, label, summary, [data-label-page], .modal-header, .modal-footer')) {
+                    return;
+                }
+
+                const selectable = target.closest('.js-product-label-selectable');
+                if (!(selectable instanceof HTMLElement) || !labelModalEl.contains(selectable)) {
+                    return;
+                }
+
+                const id = Number(selectable.dataset.id || 0);
+                if (id <= 0) {
+                    return;
+                }
+
+                toggleLabelProductSelection(id);
+            });
+
+            labelModalEl.addEventListener('hidden.bs.modal', () => {
+                resetLabelPrintingState();
+                updateLabelStatusMessage(
+                    String(state.labelPrinting.status?.message || 'Selecciona productos para imprimir etiquetas.'),
+                    canUseLabelPrinting(state.labelPrinting.status) ? 'success' : 'error'
+                );
+            });
+        }
+
+        if (labelPrint.print instanceof HTMLButtonElement) {
+            labelPrint.print.addEventListener('click', () => {
+                printSelectedLabelProducts();
+            });
+        }
+
         if (modalEl) {
             modalEl.addEventListener('hidden.bs.modal', () => {
                 clearErrors();
                 clearImageObjectUrl();
             });
         }
+
+        whatsapp.modes.forEach((button) => {
+            if (!(button instanceof HTMLButtonElement)) return;
+            button.addEventListener('click', () => {
+                setWhatsappMode(String(button.dataset.mode || 'request'));
+            });
+        });
+
+        if (whatsapp.send instanceof HTMLButtonElement) {
+            whatsapp.send.addEventListener('click', () => {
+                sendWhatsappMessage();
+            });
+        }
+
+        if (whatsappModalEl instanceof HTMLElement) {
+            whatsappModalEl.addEventListener('hidden.bs.modal', () => {
+                resetWhatsappComposer();
+            });
+        }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!state.fullscreen) return;
+            if (isEmbedded) {
+                void requestParentFullscreenState(false);
+                return;
+            }
+            setFullscreenState(false, { applyLocal: true });
+        });
+
+        window.addEventListener('resize', syncSearchScannerAvailability);
+        window.addEventListener('orientationchange', syncSearchScannerAvailability);
     };
 
     const initTooltips = () => {
@@ -1876,7 +3785,17 @@ if (root) {
     };
 
     initTooltips();
+    syncFullscreenButton();
+    syncLabelFullscreenButton();
+    syncSearchScannerAvailability();
+    syncProductSelectionState();
     bindEvents();
+    refreshLabelPrintingStatus({ silent: true });
     loadProducts();
-}
+};
+
+initProductosModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initProductosModule(event?.detail?.container || document);
+});
 

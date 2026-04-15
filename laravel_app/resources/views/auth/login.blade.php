@@ -1,6 +1,10 @@
 @extends('layouts.auth')
 
 @section('content')
+@php
+    $appBasePath = rtrim(request()->getBaseUrl(), '/');
+    $loginAction = ($appBasePath === '' ? '' : $appBasePath) . '/login';
+@endphp
 <div class="auth-layout">
     <section class="auth-form-panel auth-form-panel-single">
         <div class="auth-login-card">
@@ -9,7 +13,7 @@
             </div>
             <h2 class="auth-login-title">Iniciar sesion</h2>
 
-            <form method="post" action="{{ route('login.store') }}" novalidate>
+            <form method="post" action="{{ $loginAction }}" novalidate>
                 @csrf
                 <div class="mb-3">
                     <label class="form-label auth-label" for="login">Correo o usuario</label>

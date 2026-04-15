@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -13,7 +13,8 @@
 
 <section
     id="componentes-app"
-    class="components-layout"
+    class="products-layout components-layout"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-list-url="{{ route('inventario.componentes.list') }}"
     data-options-url="{{ route('inventario.componentes.options') }}"
     data-store-url="{{ route('inventario.componentes.store') }}"
@@ -22,31 +23,94 @@
 >
     <article class="products-card components-card">
         <div class="products-toolbar">
-            <div class="products-toolbar-main">
-                <input
-                    type="search"
-                    class="form-control products-search js-componentes-search"
-                    placeholder="Buscar por producto compuesto o componente..."
-                    maxlength="120"
-                >
-                <button
-                    type="button"
-                    class="btn products-refresh-btn js-componentes-refresh"
-                    title="Actualizar componentes"
-                    aria-label="Actualizar componentes"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
-                <button
-                    type="button"
-                    class="btn page-btn-primary btn-icon-only js-componentes-create"
-                    title="Nuevo componente"
-                    aria-label="Nuevo componente"
-                >
-                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
-                </button>
+            <div class="products-toolbar-main components-toolbar-main">
+                <div class="components-toolbar-copy">
+                    <span class="page-kicker mb-1">Inventario</span>
+                    <strong>Componentes</strong>
+                </div>
+                <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de componentes">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-componentes-refresh"
+                        title="Actualizar componentes"
+                        aria-label="Actualizar componentes"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-componentes-fullscreen"
+                        title="Pantalla completa"
+                        aria-label="Pantalla completa"
+                        aria-pressed="false"
+                    >
+                        <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-primary btn-icon-only js-componentes-create"
+                        title="Nuevo componente"
+                        aria-label="Nuevo componente"
+                    >
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
         </div>
+
+        <details class="ventas-control-disclosure components-control-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-search-shell">
+                    <input
+                        type="search"
+                        class="form-control products-search js-componentes-search"
+                        placeholder="Buscar por producto compuesto o componente..."
+                        maxlength="120"
+                    >
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-componentes-search-scanner"
+                        title="Escanear para buscar componente"
+                        aria-label="Escanear para buscar componente"
+                        aria-hidden="true"
+                        disabled
+                    >
+                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </details>
+
+        <details class="ventas-control-disclosure components-control-disclosure components-summary-disclosure" open>
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-inline-kpis components-summary" aria-label="Resumen de componentes">
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Productos compuestos</span>
+                        <strong class="products-inline-kpi-value js-componentes-kpi-compuestos">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Relaciones registradas</span>
+                        <strong class="products-inline-kpi-value js-componentes-kpi-relaciones">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Bloqueados por ventas</span>
+                        <strong class="products-inline-kpi-value js-componentes-kpi-bloqueados">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Por revisar</span>
+                        <strong class="products-inline-kpi-value js-componentes-kpi-revisar">0</strong>
+                    </article>
+                </div>
+            </div>
+        </details>
 
         <div class="products-mobile-cards js-componentes-mobile-cards"></div>
 
@@ -56,29 +120,27 @@
                     <thead>
                         <tr>
                             <th>Producto compuesto</th>
-                            <th>Componente</th>
-                            <th>Cantidad</th>
-                            <th>Merma</th>
-                            <th>Consumo real</th>
+                            <th>Componentes</th>
+                            <th>Ventas</th>
                             <th>Estado</th>
                             <th class="text-end">Acciones</th>
                         </tr>
                     </thead>
                     <tbody class="js-componentes-tbody">
                         <tr>
-                            <td colspan="7" class="py-4 text-muted">Cargando componentes...</td>
+                            <td colspan="5" class="py-4 text-muted">Cargando componentes...</td>
                         </tr>
                     </tbody>
                 </table>
             </div>
         </div>
 
-        <div class="products-pagination js-componentes-pagination mt-3"></div>
+        <div class="master-pagination products-pagination js-componentes-pagination mt-3"></div>
     </article>
 </section>
 
 <div class="modal fade" id="componenteModal" tabindex="-1" aria-labelledby="componenteModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-componente-modal-title" id="componenteModalLabel">Nuevo componente</h2>
@@ -177,6 +239,24 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="componentesDetalleModal" tabindex="-1" aria-labelledby="componentesDetalleModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <p class="page-kicker mb-1">Producto compuesto</p>
+                    <h2 class="modal-title fs-5 js-componentes-detail-title" id="componentesDetalleModalLabel">Componentes del producto</h2>
+                    <p class="text-muted small mb-0 js-componentes-detail-subtitle">Consulta y edita la composicion registrada.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="components-detail-list js-componentes-detail-body"></div>
+            </div>
         </div>
     </div>
 </div>

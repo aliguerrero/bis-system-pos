@@ -26,6 +26,52 @@ if (appBody instanceof HTMLBodyElement) {
             loading: false,
         };
 
+        const hasAutoAuthorizationBridge = () => typeof window.BISQuickRatesAutoGuard === 'function';
+        const canUseAutoActions = () => !readOnly || hasAutoAuthorizationBridge();
+        const normalizeAutoAuthorization = (value) => {
+            if (value === false || value === null || value === undefined) {
+                return {
+                    allowed: false,
+                    adminPassword: '',
+                    approvalRequestId: 0,
+                };
+            }
+            if (value === true) {
+                return {
+                    allowed: true,
+                    adminPassword: '',
+                    approvalRequestId: 0,
+                };
+            }
+            if (typeof value === 'object') {
+                return {
+                    allowed: value.allowed !== false,
+                    adminPassword: String(value.admin_password || '').trim(),
+                    approvalRequestId: Number(value.approval_request_id || 0) || 0,
+                };
+            }
+
+            return {
+                allowed: Boolean(value),
+                adminPassword: '',
+                approvalRequestId: 0,
+            };
+        };
+        const requestAutoAuthorization = async (pairKey = null) => {
+            const guard = window.BISQuickRatesAutoGuard;
+            if (typeof guard !== 'function') {
+                return normalizeAutoAuthorization({ allowed: !readOnly });
+            }
+            try {
+                const response = await guard({
+                    pairKey: pairKey ? String(pairKey) : '',
+                });
+                return normalizeAutoAuthorization(response);
+            } catch {
+                return normalizeAutoAuthorization(false);
+            }
+        };
+
         const alerts = () => window.BISAlerts || null;
 
         const notify = (type, message) => {
@@ -50,6 +96,40 @@ if (appBody instanceof HTMLBodyElement) {
                 return null;
             }
             return number;
+        };
+        const sanitizeRateInputValue = (value) => {
+            const raw = String(value ?? '').trim();
+            let result = '';
+            let hasDecimal = false;
+            let decimalChar = '';
+            let decimalCount = 0;
+
+            for (const char of raw) {
+                if (/\d/.test(char)) {
+                    if (hasDecimal) {
+                        if (decimalCount >= 2) continue;
+                        decimalCount += 1;
+                    }
+                    result += char;
+                    continue;
+                }
+
+                if ((char === ',' || char === '.') && !hasDecimal) {
+                    hasDecimal = true;
+                    decimalChar = char;
+                    result += char;
+                }
+            }
+
+            if (result === decimalChar && decimalChar !== '') {
+                return `0${decimalChar}`;
+            }
+
+            return result;
+        };
+        const formatRateInputValue = (value) => {
+            const parsed = parseRate(value);
+            return parsed !== null ? parsed.toFixed(2) : sanitizeRateInputValue(value);
         };
 
         const parseDateTime = (value) => {
@@ -143,19 +223,36 @@ if (appBody instanceof HTMLBodyElement) {
             const rateValue = row.valor !== null && row.valor !== undefined ? String(row.valor) : '';
             const state = resolveRateScheduleState(row);
             const iconClass = resolveRateIconClass(row);
-            const actionsMarkup = readOnly
-                ? ''
-                : `
+            let actionsMarkup = '';
+            if (!canUseAutoActions()) {
+                actionsMarkup = '';
+            } else if (readOnly) {
+                actionsMarkup = `
+                    <div class="quick-rate-actions d-flex justify-content-end">
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only js-quick-rate-auto"
+                            data-pair-key="${e(row.pair_key)}"
+                            title="Actualizar automatico"
+                            aria-label="Actualizar automatico"
+                        >
+                            <i class="bi bi-magic" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                `;
+            } else {
+                actionsMarkup = `
                     <div class="input-group input-group-sm quick-rate-actions">
                         <span class="input-group-text">Manual</span>
                         <input
-                            type="number"
-                            step="0.01"
-                            min="0"
+                            type="text"
+                            inputmode="decimal"
                             class="form-control js-quick-rate-input"
                             data-pair-key="${e(row.pair_key)}"
-                            value="${e(rateValue)}"
+                            data-app-vk-layout="numeric"
+                            value="${e(formatRateInputValue(rateValue))}"
                             placeholder="0.00"
+                            autocomplete="off"
                         >
                         <button
                             type="button"
@@ -177,6 +274,7 @@ if (appBody instanceof HTMLBodyElement) {
                         </button>
                     </div>
                 `;
+            }
 
             return `
                 <article class="quick-rate-item ${e(state.className)}" data-pair-key="${e(row.pair_key)}">
@@ -214,8 +312,9 @@ if (appBody instanceof HTMLBodyElement) {
                 ui.refresh.disabled = state.loading;
             }
             if (ui.autoAll instanceof HTMLButtonElement) {
-                ui.autoAll.disabled = state.loading || !hasRows || readOnly;
-                ui.autoAll.classList.toggle('d-none', readOnly);
+                const allowAuto = canUseAutoActions();
+                ui.autoAll.disabled = state.loading || !hasRows || !allowAuto;
+                ui.autoAll.classList.toggle('d-none', !allowAuto);
             }
         };
 
@@ -280,14 +379,24 @@ if (appBody instanceof HTMLBodyElement) {
             }
         };
 
-        const autoRefresh = async (pairKey = null) => {
-            if (readOnly) {
+        const autoRefresh = async (pairKey = null, authorization = null) => {
+            if (!canUseAutoActions()) {
                 notify('warning', 'Esta sesion solo permite visualizar tasas.');
+                return;
+            }
+            const normalizedAuthorization = normalizeAutoAuthorization(authorization);
+            if (!normalizedAuthorization.allowed) {
                 return;
             }
             const formData = new FormData();
             if (pairKey) {
                 formData.append('pair_key', String(pairKey));
+            }
+            if (normalizedAuthorization.adminPassword !== '') {
+                formData.append('admin_password', normalizedAuthorization.adminPassword);
+            }
+            if (normalizedAuthorization.approvalRequestId > 0) {
+                formData.append('approval_request_id', String(normalizedAuthorization.approvalRequestId));
             }
 
             setLoading(true);
@@ -394,20 +503,24 @@ if (appBody instanceof HTMLBodyElement) {
         }
 
         if (ui.autoAll instanceof HTMLButtonElement) {
-            ui.autoAll.addEventListener('click', () => {
-                autoRefresh();
+            ui.autoAll.addEventListener('click', async () => {
+                const authorization = await requestAutoAuthorization();
+                if (!authorization.allowed) return;
+                autoRefresh(null, authorization);
             });
         }
 
         if (ui.list instanceof HTMLElement) {
-            ui.list.addEventListener('click', (event) => {
+            ui.list.addEventListener('click', async (event) => {
                 const target = event.target instanceof Element ? event.target : null;
                 if (!target) return;
 
                 const autoButton = target.closest('.js-quick-rate-auto');
                 if (autoButton instanceof HTMLElement) {
-                    if (readOnly) return;
-                    autoRefresh(String(autoButton.dataset.pairKey || ''));
+                    const pairKey = String(autoButton.dataset.pairKey || '');
+                    const authorization = await requestAutoAuthorization(pairKey);
+                    if (!authorization.allowed) return;
+                    autoRefresh(pairKey, authorization);
                     return;
                 }
 
@@ -417,6 +530,28 @@ if (appBody instanceof HTMLBodyElement) {
                     saveManual(String(saveButton.dataset.pairKey || ''));
                 }
             });
+
+            ui.list.addEventListener('input', (event) => {
+                if (readOnly) return;
+                const target = event.target instanceof Element ? event.target : null;
+                if (!(target instanceof HTMLInputElement)) return;
+                if (!target.classList.contains('js-quick-rate-input')) return;
+
+                const previous = String(target.value || '');
+                const sanitized = sanitizeRateInputValue(previous);
+                if (previous !== sanitized) {
+                    target.value = sanitized;
+                }
+            });
+
+            ui.list.addEventListener('blur', (event) => {
+                if (readOnly) return;
+                const target = event.target instanceof Element ? event.target : null;
+                if (!(target instanceof HTMLInputElement)) return;
+                if (!target.classList.contains('js-quick-rate-input')) return;
+
+                target.value = formatRateInputValue(target.value);
+            }, true);
 
             ui.list.addEventListener('keydown', (event) => {
                 if (readOnly) return;
@@ -429,5 +564,12 @@ if (appBody instanceof HTMLBodyElement) {
                 saveManual(String(target.dataset.pairKey || ''));
             });
         }
+
+        window.addEventListener('bis:quick-rates-auto-guard-ready', () => {
+            syncToolbarState();
+            if (state.rows.size > 0) {
+                renderRows();
+            }
+        });
     }
 }

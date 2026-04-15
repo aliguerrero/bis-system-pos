@@ -1,14 +1,20 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 @php
     $canUsePos = isset($canUsePos) ? (bool) $canUsePos : false;
+    $appBasePath = rtrim(request()->getBaseUrl(), '/');
+    $logoutAction = ($appBasePath === '' ? '' : $appBasePath) . '/logout';
     $roleText = isset($posRoleNames) && is_array($posRoleNames) && $posRoleNames !== []
         ? implode(', ', $posRoleNames)
         : 'sin rol';
-    $isAdminPos = collect(is_array($posRoleNames ?? null) ? $posRoleNames : [])
+    $normalizedPosRoles = collect(is_array($posRoleNames ?? null) ? $posRoleNames : [])
+        ->map(static fn ($role): string => \Illuminate\Support\Str::lower(trim((string) $role)));
+    $isPrivilegedPos = collect(is_array($posRoleNames ?? null) ? $posRoleNames : [])
         ->map(static fn ($role): string => \Illuminate\Support\Str::lower(trim((string) $role)))
-        ->contains(static fn (string $role): bool => in_array($role, ['admin', 'administrador', 'superadmin'], true));
+        ->contains(static fn (string $role): bool => in_array($role, ['admin', 'administrador', 'superadmin', 'supervisor'], true));
+    $isStrictAdminPos = $normalizedPosRoles->contains(static fn (string $role): bool => in_array($role, ['admin', 'administrador', 'superadmin'], true));
+    $canUseQuickRates = $canUsePos;
     $cashEnabled = isset($cashState['habilitada']) ? (bool) $cashState['habilitada'] : true;
     $cashOpen = isset($cashState['abierta']) ? (bool) $cashState['abierta'] : false;
 @endphp
@@ -41,6 +47,9 @@
     data-finalize-url="{{ route('ventas.panel.finalize') }}"
     data-print-url-template="{{ route('ventas.panel.print', ['venta' => '__id__']) }}"
     data-customer-store-url="{{ route('ventas.panel.customers.store') }}"
+    data-customer-update-url-template="{{ route('ventas.panel.customers.update', ['cliente' => '__id__']) }}"
+    data-quick-product-url="{{ route('ventas.panel.quick-product.store') }}"
+    data-quick-stock-url="{{ route('ventas.panel.quick-stock.upsert') }}"
     data-cash-status-url="{{ route('ventas.panel.cash.status') }}"
     data-cash-open-url="{{ route('ventas.panel.cash.open') }}"
     data-cash-close-url="{{ route('ventas.panel.cash.close') }}"
@@ -49,11 +58,20 @@
     data-remote-status-url="{{ route('inventario.lector-remoto.sesiones.status') }}"
     data-remote-create-session-url="{{ route('inventario.lector-remoto.sesiones.store') }}"
     data-remote-close-session-url="{{ route('inventario.lector-remoto.sesiones.cerrar') }}"
+    data-admin-request-store-url="{{ route('ventas.panel.admin-requests.store') }}"
+    data-admin-request-show-template="{{ route('ventas.panel.admin-requests.show', ['posAdminRequest' => '__id__']) }}"
+    data-admin-request-cancel-template="{{ route('ventas.panel.admin-requests.cancel', ['posAdminRequest' => '__id__']) }}"
+    data-admin-request-dashboard-url="{{ route('dashboard.pos-admin-requests.index') }}"
+    data-admin-request-approve-template="{{ route('dashboard.pos-admin-requests.approve', ['posAdminRequest' => '__id__']) }}"
+    data-admin-request-reject-template="{{ route('dashboard.pos-admin-requests.reject', ['posAdminRequest' => '__id__']) }}"
+    data-admin-request-history-url="{{ route('dashboard') }}"
     data-emit-url-template="{{ route('ventas.panel.emit', ['venta' => '__id__']) }}"
     data-secure-exit-url="{{ route('ventas.panel.secure-exit') }}"
     data-dashboard-url="{{ route('dashboard') }}"
     data-login-url="{{ route('login') }}"
-    data-is-admin-pos="{{ $isAdminPos ? '1' : '0' }}"
+    data-is-admin-pos="{{ $isStrictAdminPos ? '1' : '0' }}"
+    data-is-privileged-pos="{{ $isPrivilegedPos ? '1' : '0' }}"
+    data-can-use-quick-rates="{{ $canUseQuickRates ? '1' : '0' }}"
 >
     @if (! $canUsePos)
         <article class="inventory-module-card">
@@ -76,15 +94,35 @@
                 <span class="ventas-pos-processing-label js-pos-processing-label">Procesando venta...</span>
             </div>
         </div>
-        <header class="ventas-pos-header">
+        <header class="ventas-pos-header js-pos-header">
             <div class="ventas-pos-brand">
                 <img class="ventas-pos-brand-logo" src="{{ asset('assets/images/icono.png') }}" alt="Logo BIS">
                 <div>
                     <p class="ventas-pos-kicker mb-1">Caja y ventas</p>
-                    <h1 class="ventas-pos-title mb-0">Panel de venta</h1>
+                    <h1 class="ventas-pos-title mb-0">Punto de venta</h1>
                 </div>
             </div>
-            <div class="ventas-pos-header-actions">
+            <div class="ventas-pos-header-mobile-controls js-pos-header-mobile-controls" aria-label="Controles del encabezado movil">
+                <button
+                    type="button"
+                    class="btn page-btn-soft btn-icon-only js-pos-header-pin"
+                    title="Fijar encabezado"
+                    aria-label="Fijar encabezado"
+                    aria-pressed="false"
+                >
+                    <i class="bi bi-pin-angle"></i>
+                </button>
+                <button
+                    type="button"
+                    class="btn page-btn-soft btn-icon-only js-pos-header-toggle"
+                    title="Mostrar acciones del encabezado"
+                    aria-label="Mostrar acciones del encabezado"
+                    aria-expanded="false"
+                >
+                    <i class="bi bi-chevron-down"></i>
+                </button>
+            </div>
+            <div class="ventas-pos-header-actions js-pos-header-actions" aria-hidden="false">
                 <span class="ventas-pos-cash-pill {{ $cashOpen ? 'is-open' : 'is-closed' }} js-pos-cash-pill" @if (! $cashEnabled) hidden @endif>
                     <i class="bi bi-cash-coin"></i>
                     <span class="js-pos-cash-pill-text">{{ $cashOpen ? 'Caja abierta' : 'Caja cerrada' }}</span>
@@ -99,15 +137,33 @@
                 </span>
                 <button
                     type="button"
-                    class="btn page-btn-soft js-pos-open-link-scanner pos-head-btn-link is-disconnected"
-                    data-bs-toggle="modal"
-                    data-bs-target="#posLinkScannerModal"
+                    class="btn page-btn-soft btn-icon-only js-pos-open-link-scanner pos-head-btn-link is-disconnected"
                     title="Enlazar escaner remoto"
                     aria-label="Enlazar escaner remoto"
                 >
                     <i class="bi bi-phone"></i>
-                    <span class="d-none d-xl-inline ms-1">Enlazar escaner</span>
                 </button>
+                <button
+                    type="button"
+                    class="btn page-btn-soft btn-icon-only js-pos-open-quick-product pos-head-btn-quick-product"
+                    data-bs-toggle="modal"
+                    data-bs-target="#posQuickProductModal"
+                    title="Agregar producto rapido"
+                    aria-label="Agregar producto rapido"
+                >
+                    <i class="bi bi-bag-plus"></i>
+                </button>
+                <button
+                    type="button"
+                    class="btn page-btn-soft btn-icon-only js-pos-open-quick-stock pos-head-btn-quick-stock"
+                    data-bs-toggle="modal"
+                    data-bs-target="#posQuickStockModal"
+                    title="Agregar stock rapido"
+                    aria-label="Agregar stock rapido"
+                >
+                    <i class="bi bi-box-seam"></i>
+                </button>
+                @if ($canUseQuickRates)
                 <button
                     type="button"
                     class="btn page-btn-soft btn-icon-only js-pos-rates-alert pos-head-btn-rates"
@@ -119,6 +175,7 @@
                     <i class="bi bi-currency-exchange"></i>
                     <span class="ventas-pos-rates-alert-badge js-pos-rates-alert-badge" hidden>0</span>
                 </button>
+                @endif
                 <button type="button" class="btn page-btn-soft btn-icon-only js-pos-open-cash pos-head-btn-cash-open" title="Abrir caja" aria-label="Abrir caja" @if (! $cashEnabled) hidden @endif>
                     <i class="bi bi-unlock"></i>
                 </button>
@@ -128,26 +185,31 @@
                 <button type="button" class="btn page-btn-soft btn-icon-only js-pos-reprint-last pos-head-btn-reprint" title="Reimprimir ultima venta (Ctrl+Shift+P)" aria-label="Reimprimir ultima venta" disabled>
                     <i class="bi bi-printer"></i>
                 </button>
+                <button type="button" class="btn page-btn-soft btn-icon-only js-pos-open-sale-meta pos-head-btn-sale-meta" title="Datos de venta" aria-label="Datos de venta">
+                    <i class="bi bi-sliders2-vertical"></i>
+                </button>
                 <button type="button" class="btn page-btn-soft btn-icon-only js-pos-open-calculator pos-head-btn-calc" data-bs-toggle="modal" data-bs-target="#posCalculatorModal" title="Calculadora" aria-label="Calculadora">
                     <i class="bi bi-calculator"></i>
+                </button>
+                <button type="button" class="btn page-btn-soft btn-icon-only js-pos-toggle-dark-mode pos-head-btn-dark-mode" title="Activar modo oscuro" aria-label="Activar modo oscuro" aria-pressed="false">
+                    <i class="bi bi-moon-stars"></i>
                 </button>
                 <button type="button" class="btn page-btn-soft btn-icon-only js-pos-toggle-fullscreen pos-head-btn-fullscreen" title="Pantalla completa" aria-label="Pantalla completa">
                     <i class="bi bi-arrows-fullscreen"></i>
                 </button>
                 <button
                     type="button"
-                    class="btn page-btn-soft btn-icon-only js-pos-open-kb-mode pos-head-btn-kb-mode"
-                    data-bs-toggle="modal"
-                    data-bs-target="#posKeyboardModeModal"
-                    title="Seleccionar teclado"
-                    aria-label="Seleccionar teclado"
+                    class="btn page-btn-soft btn-icon-only js-pos-toggle-app-keyboard pos-head-btn-kb-toggle"
+                    title="Activar teclado app"
+                    aria-label="Activar teclado app"
+                    aria-pressed="false"
                 >
                     <i class="bi bi-input-cursor-text"></i>
                 </button>
                 <button type="button" class="btn page-btn-primary btn-icon-only js-pos-open-help pos-head-btn-help" data-bs-toggle="modal" data-bs-target="#posHelpModal" title="Atajos teclado (F1)" aria-label="Atajos teclado">
                     <i class="bi bi-keyboard"></i>
                 </button>
-                @if ($isAdminPos)
+                @if ($isPrivilegedPos)
                     <button
                         type="button"
                         class="btn page-btn-soft btn-icon-only js-pos-mobile-exit-view pos-head-btn-exit"
@@ -157,7 +219,7 @@
                         <i class="bi bi-box-arrow-right"></i>
                     </button>
                 @else
-                    <form method="post" action="{{ route('logout') }}" class="js-confirm-logout d-inline-flex m-0">
+                    <form method="post" action="{{ $logoutAction }}" class="js-confirm-logout d-inline-flex m-0">
                         @csrf
                         <button
                             type="submit"
@@ -184,6 +246,7 @@
             <button type="button" class="btn page-btn-soft js-pos-mobile-panel" data-panel="items">
                 <i class="bi bi-receipt"></i>
                 <span>Items</span>
+                <span class="ventas-pos-mobile-items-badge js-pos-mobile-items-badge" hidden>0</span>
             </button>
             <button type="button" class="btn page-btn-soft js-pos-mobile-panel" data-panel="totals">
                 <i class="bi bi-calculator"></i>
@@ -192,7 +255,7 @@
         </div>
         <div class="ventas-pos-layout js-pos-layout" data-mobile-panel="products">
             <aside class="ventas-pos-side-panel ventas-pos-panel" data-panel="side">
-                <div class="ventas-pos-customer-box">
+                <div class="ventas-pos-customer-box" data-mobile-block="customer">
                     <div class="ventas-pos-customer-head">
                         <h2 class="ventas-pos-card-title mb-0">Cliente</h2>
                         <div class="d-flex align-items-center gap-2">
@@ -224,7 +287,299 @@
                     <p class="ventas-pos-customer-selected js-pos-customer-selected mb-0">Selecciona un cliente para continuar</p>
                 </div>
 
-                <div class="ventas-pos-sale-meta">
+                <div class="ventas-pos-checkout-box ventas-pos-side-checkout-box" data-mobile-block="totals">
+                    <div class="ventas-pos-totals">
+                        <div class="ventas-pos-total-row">
+                            <span>Base imponible</span>
+                            <strong class="js-pos-subtotal">0,00</strong>
+                        </div>
+                        <div class="ventas-pos-total-row">
+                            <span>Exento</span>
+                            <strong class="js-pos-exento">0,00</strong>
+                        </div>
+                        <div class="ventas-pos-total-row">
+                            <span>IVA</span>
+                            <strong class="js-pos-iva">0,00</strong>
+                        </div>
+                        <div class="ventas-pos-total-row">
+                            <span>IGTF</span>
+                            <strong class="js-pos-igtf">0,00</strong>
+                        </div>
+                        <div class="ventas-pos-total-row is-main">
+                            <span>Total</span>
+                            <strong><span class="js-pos-total-currency">VES</span> <span class="js-pos-total">0,00</span></strong>
+                        </div>
+                        <div class="ventas-pos-total-row">
+                            <span>Total Bs</span>
+                            <strong>VES <span class="js-pos-total-ves">0,00</span></strong>
+                        </div>
+                        <div class="ventas-pos-total-row">
+                            <span>
+                                Total USD
+                                <small class="ventas-pos-total-note js-pos-total-usd-rate">Sin tasa USD/VES</small>
+                            </span>
+                            <strong>USD <span class="js-pos-total-usd">N/D</span></strong>
+                        </div>
+                    </div>
+                    <div class="ventas-pos-web-cart-payment-alert js-pos-web-cart-payment-alert" hidden>
+                        <div class="ventas-pos-web-cart-payment-alert-head">
+                            <span class="ventas-pos-web-cart-payment-alert-title">
+                                <i class="bi bi-shield-check"></i>
+                                <span>Pago reportado online</span>
+                            </span>
+                            <span class="ventas-pos-web-cart-payment-alert-badge js-pos-web-cart-payment-alert-badge">Por validar</span>
+                        </div>
+                        <p class="js-pos-web-cart-payment-alert-copy mb-0">
+                            Valida el pago en caja antes de emitir.
+                        </p>
+                        <div class="ventas-pos-web-cart-payment-alert-compact">
+                            <article class="ventas-pos-web-cart-payment-alert-compact-chip is-reference">
+                                <span>Referencia</span>
+                                <strong class="js-pos-web-cart-payment-alert-reference">Sin referencia</strong>
+                            </article>
+                            <article class="ventas-pos-web-cart-payment-alert-compact-chip is-total">
+                                <span>Total</span>
+                                <strong class="js-pos-web-cart-payment-alert-total">VES 0,00 | USD 0,00</strong>
+                            </article>
+                        </div>
+                        <div class="ventas-pos-web-cart-payment-alert-foot">
+                            <div class="ventas-pos-web-cart-payment-alert-foot-copy">
+                                <strong class="js-pos-web-cart-payment-alert-order">Pedido #0</strong>
+                                <small class="js-pos-web-cart-payment-alert-reported-at">Sin hora</small>
+                            </div>
+                            <button
+                                type="button"
+                                class="btn btn-icon-only ventas-pos-web-cart-payment-alert-details"
+                                data-bs-toggle="modal"
+                                data-bs-target="#posWebCartPaymentReportModal"
+                                title="Ver detalle del pago reportado online"
+                                aria-label="Ver detalle del pago reportado online"
+                            >
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="ventas-pos-actions">
+                        <button type="button" class="btn page-btn-soft js-pos-clear" title="Limpiar ticket (F9)" aria-label="Limpiar ticket">
+                            <i class="bi bi-eraser"></i>
+                            <span>Limpiar</span>
+                        </button>
+                        <button type="button" class="btn page-btn-soft js-pos-open-drafts" data-bs-toggle="modal" data-bs-target="#posDraftModal" title="Cargar borrador (Ctrl+D)" aria-label="Cargar borrador">
+                            <i class="bi bi-folder2-open"></i>
+                            <span>Borradores</span>
+                        </button>
+                        <button type="button" class="btn page-btn-soft js-pos-save-draft" title="Guardar borrador (Ctrl+S)" aria-label="Guardar borrador">
+                            <i class="bi bi-save"></i>
+                            <span>Guardar</span>
+                        </button>
+                        <button type="button" class="btn page-btn-primary js-pos-finalize" title="Procesar pago (F8)" aria-label="Procesar pago">
+                            <i class="bi bi-credit-card-2-front"></i>
+                            <span>Procesar pago</span>
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <section class="ventas-pos-products-panel ventas-pos-panel" data-panel="products">
+                <div class="ventas-pos-toolbar js-pos-toolbar">
+                    <details class="ventas-pos-fold ventas-pos-toolbar-fold js-pos-mobile-filters-panel" id="posMobileFiltersPanel" open>
+                        <summary
+                            class="ventas-pos-fold-summary ventas-pos-toolbar-fold-summary js-pos-mobile-filters-toggle"
+                            title="Filtrar productos"
+                            aria-label="Filtrar productos"
+                            aria-controls="posMobileFiltersPanel"
+                            aria-expanded="false"
+                        >
+                            <span class="ventas-pos-fold-summary-text">
+                                <i class="bi bi-funnel"></i>
+                                <span>Categoria y vista</span>
+                            </span>
+                            <i class="bi bi-chevron-down ventas-pos-fold-chevron" aria-hidden="true"></i>
+                        </summary>
+                        <div class="ventas-pos-fold-body">
+                            <div class="ventas-pos-toolbar-filters-scroller">
+                                <div class="ventas-pos-toolbar-row ventas-pos-toolbar-filters">
+                                    <div class="input-group ventas-pos-code-group">
+                                        <span class="input-group-text"><i class="bi bi-search"></i></span>
+                                        <input
+                                            type="search"
+                                            class="form-control js-pos-code-input"
+                                            placeholder="Buscar por nombre, SKU, codigo o escanear (F2)"
+                                            maxlength="120"
+                                            autocomplete="off"
+                                            autocapitalize="off"
+                                            autocorrect="off"
+                                            spellcheck="false"
+                                            data-lpignore="true"
+                                            data-1p-ignore="true"
+                                        >
+                                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-open-scanner" title="Abrir lector camara" aria-label="Abrir lector camara">
+                                            <i class="bi bi-qr-code-scan"></i>
+                                        </button>
+                                    </div>
+
+                                    <select class="form-select ventas-pos-category-select js-pos-category-filter" aria-label="Filtrar categoria">
+                                        <option value="">Todas las categorias</option>
+                                    </select>
+
+                                    <button
+                                        type="button"
+                                        class="btn page-btn-soft btn-icon-only ventas-pos-category-modal-trigger js-pos-category-modal-trigger"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#posCategoryFilterModal"
+                                        title="Filtrar categoria"
+                                        aria-label="Filtrar categoria"
+                                    >
+                                        <i class="bi bi-funnel"></i>
+                                    </button>
+
+                                    <div class="ventas-pos-view-mode">
+                                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-view-mode is-active" data-view="grid-lg" title="Iconos grandes" aria-label="Iconos grandes">
+                                            <i class="bi bi-grid-3x2-gap"></i>
+                                        </button>
+                                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-view-mode" data-view="grid-sm" title="Iconos pequenos" aria-label="Iconos pequenos">
+                                            <i class="bi bi-grid"></i>
+                                        </button>
+                                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-view-mode" data-view="list" title="Lista" aria-label="Lista">
+                                            <i class="bi bi-list-ul"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+
+                <div class="ventas-pos-products-wrap js-pos-products-wrap" data-view-mode="grid-lg">
+                    <div class="ventas-pos-empty">Cargando productos...</div>
+                </div>
+            </section>
+
+            <aside class="ventas-pos-items-panel ventas-pos-panel" data-panel="items">
+                <div class="ventas-pos-lines-wrap" data-mobile-block="lines">
+                    <div class="ventas-pos-lines-head">
+                        <h2 class="ventas-pos-card-title mb-0">Items de venta</h2>
+                        <span class="ventas-pos-lines-count js-pos-lines-count">0 items</span>
+                    </div>
+                    <div class="ventas-pos-lines js-pos-lines">
+                        <div class="ventas-pos-empty">Sin productos en el ticket.</div>
+                    </div>
+                </div>
+            </aside>
+        </div>
+        <div class="ventas-pos-virtual-keyboard js-pos-virtual-keyboard" hidden>
+            <div class="ventas-pos-virtual-keyboard-head js-pos-vk-drag-handle">
+                <div class="ventas-pos-virtual-keyboard-title">
+                    <span class="ventas-pos-vk-drag-icon" aria-hidden="true"><i class="bi bi-grip-horizontal"></i></span>
+                    <div>
+                        <strong>Teclado app</strong>
+                        <small class="js-pos-vk-status">Arrastra y ajusta el tamano</small>
+                    </div>
+                </div>
+                <div class="ventas-pos-virtual-keyboard-actions">
+                    <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn ventas-pos-vk-expand-btn js-pos-vk-expand" title="Expandir teclado" aria-label="Expandir teclado">
+                        <i class="bi bi-arrows-angle-expand"></i>
+                    </button>
+                    <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn js-pos-vk-size-down" title="Reducir teclado" aria-label="Reducir teclado">
+                        <i class="bi bi-dash-lg"></i>
+                    </button>
+                    <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn js-pos-vk-size-up" title="Ampliar teclado" aria-label="Ampliar teclado">
+                        <i class="bi bi-plus-lg"></i>
+                    </button>
+                    <button type="button" class="btn btn-icon-only ventas-pos-vk-scale-btn js-pos-vk-reset" title="Restablecer teclado" aria-label="Restablecer teclado">
+                        <i class="bi bi-arrow-counterclockwise"></i>
+                    </button>
+                    <button type="button" class="btn btn-icon-only js-pos-vk-hide ventas-pos-vk-hide-btn" title="Ocultar teclado" aria-label="Ocultar teclado">
+                        <i class="bi bi-chevron-down"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="ventas-pos-virtual-keyboard-body js-pos-virtual-keyboard-body"></div>
+        </div>
+    @endif
+</section>
+
+@if ($canUsePos)
+<div class="modal fade" id="posKeyboardModeModal" tabindex="-1" aria-labelledby="posKeyboardModeModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content ventas-pos-kb-mode-modal">
+            <div class="modal-header">
+                <h2 class="modal-title fs-6" id="posKeyboardModeModalLabel">Seleccionar teclado</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-grid gap-2" role="group" aria-label="Selector de teclado">
+                    <button type="button" class="btn page-btn-soft js-pos-mobile-kb-mode-btn" data-mode="system" data-bs-dismiss="modal" aria-pressed="false">
+                        <i class="bi bi-phone me-1"></i> Teclado del dispositivo
+                    </button>
+                    <button type="button" class="btn page-btn-soft js-pos-mobile-kb-mode-btn is-active active" data-mode="app" data-bs-dismiss="modal" aria-pressed="true">
+                        <i class="bi bi-grid-3x3-gap me-1"></i> Teclado app
+                    </button>
+                </div>
+                <small class="text-muted d-block mt-2 js-pos-kb-mode-note">En modo app, se usa el teclado interno del sistema para evitar que el teclado del telefono tape la vista.</small>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posCategoryFilterModal" tabindex="-1" aria-labelledby="posCategoryFilterModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content ventas-pos-category-modal">
+            <div class="modal-header">
+                <h2 class="modal-title fs-6" id="posCategoryFilterModalLabel">Filtrar categoria</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="ventas-pos-category-modal-list js-pos-category-modal-list">
+                    <div class="ventas-pos-empty">Cargando categorias...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posSaleMetaAuthModal" tabindex="-1" aria-labelledby="posSaleMetaAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posSaleMetaAuthModalLabel">Autorizar datos de venta</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Un administrador debe autorizar cambios en documento, sucursal y parametros de la venta.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'sale_meta_access',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para datos de venta',
+                    'inputClass' => 'js-pos-sale-meta-password',
+                    'requestClass' => 'js-pos-sale-meta-request',
+                    'statusClass' => 'js-pos-sale-meta-status',
+                    'scanClass' => 'js-pos-sale-meta-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_sale_meta_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-sale-meta-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posSaleMetaModal" tabindex="-1" aria-labelledby="posSaleMetaModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-md modal-fullscreen-sm-down">
+        <div class="modal-content ventas-pos-sale-meta-modal">
+            <div class="modal-header">
+                <div class="d-flex flex-column gap-1">
+                    <h2 class="modal-title fs-5" id="posSaleMetaModalLabel">Datos de venta</h2>
+                    <span class="text-muted small">Configura el tipo de documento y el contexto operativo del ticket.</span>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="ventas-pos-sale-meta-grid">
                     <div class="ventas-pos-meta-item">
                         <label for="pos_documento_tipo" class="form-label">Documento</label>
                         <select id="pos_documento_tipo" class="form-select js-pos-document-type">
@@ -253,183 +608,9 @@
                         </select>
                     </div>
                 </div>
-
-            </aside>
-
-            <section class="ventas-pos-products-panel ventas-pos-panel" data-panel="products">
-                <div class="ventas-pos-toolbar js-pos-toolbar">
-                    <div class="ventas-pos-toolbar-row">
-                        <div class="input-group ventas-pos-code-group">
-                            <span class="input-group-text"><i class="bi bi-upc-scan"></i></span>
-                            <input
-                                type="text"
-                                class="form-control js-pos-code-input"
-                                placeholder="Codigo de barra, QR o SKU (F2)"
-                                maxlength="120"
-                                autocomplete="off"
-                            >
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-pos-add-code" title="Agregar por codigo" aria-label="Agregar por codigo">
-                                <i class="bi bi-plus-lg"></i>
-                            </button>
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-pos-open-scanner" title="Abrir lector camara" aria-label="Abrir lector camara">
-                                <i class="bi bi-qr-code-scan"></i>
-                            </button>
-                        </div>
-
-                        <div class="ventas-pos-mode-toggle" role="group" aria-label="Modo de captura">
-                            <button type="button" class="btn page-btn-soft js-pos-input-mode is-active" data-mode="manual" title="Modo manual">
-                                <i class="bi bi-keyboard"></i>
-                                <span>Manual</span>
-                            </button>
-                            <button type="button" class="btn page-btn-soft js-pos-input-mode" data-mode="scanner" title="Modo lector">
-                                <i class="bi bi-qr-code-scan"></i>
-                                <span>Lector</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <button
-                        type="button"
-                        class="btn page-btn-soft ventas-pos-mobile-filter-toggle js-pos-mobile-filters-toggle"
-                        title="Buscar y filtrar"
-                        aria-label="Buscar y filtrar productos"
-                        aria-controls="posMobileFiltersPanel"
-                        aria-expanded="false"
-                    >
-                        <i class="bi bi-funnel"></i>
-                        <span>Buscar</span>
-                    </button>
-
-                    <div class="ventas-pos-toolbar-row ventas-pos-toolbar-filters js-pos-mobile-filters-panel" id="posMobileFiltersPanel">
-                        <div class="input-group ventas-pos-filter-group">
-                            <span class="input-group-text"><i class="bi bi-search"></i></span>
-                            <input
-                                type="search"
-                                class="form-control js-pos-product-search"
-                                placeholder="Buscar producto por nombre, SKU o codigo..."
-                                maxlength="120"
-                                autocomplete="off"
-                            >
-                        </div>
-
-                        <select class="form-select ventas-pos-category-select js-pos-category-filter" aria-label="Filtrar categoria">
-                            <option value="">Todas las categorias</option>
-                        </select>
-
-                        <div class="ventas-pos-view-mode">
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-pos-view-mode is-active" data-view="grid-lg" title="Iconos grandes" aria-label="Iconos grandes">
-                                <i class="bi bi-grid-3x2-gap"></i>
-                            </button>
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-pos-view-mode" data-view="grid-sm" title="Iconos pequenos" aria-label="Iconos pequenos">
-                                <i class="bi bi-grid"></i>
-                            </button>
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-pos-view-mode" data-view="list" title="Lista" aria-label="Lista">
-                                <i class="bi bi-list-ul"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="ventas-pos-products-wrap js-pos-products-wrap" data-view-mode="grid-lg">
-                    <div class="ventas-pos-empty">Cargando productos...</div>
-                </div>
-            </section>
-
-            <aside class="ventas-pos-items-panel ventas-pos-panel" data-panel="items">
-                <div class="ventas-pos-lines-wrap" data-mobile-block="lines">
-                    <div class="ventas-pos-lines-head">
-                        <h2 class="ventas-pos-card-title mb-0">Items de venta</h2>
-                        <span class="ventas-pos-lines-count js-pos-lines-count">0 items</span>
-                    </div>
-                    <div class="ventas-pos-lines js-pos-lines">
-                        <div class="ventas-pos-empty">Sin productos en el ticket.</div>
-                    </div>
-                </div>
-
-                <div class="ventas-pos-checkout-box" data-mobile-block="totals">
-                    <div class="ventas-pos-totals">
-                        <div class="ventas-pos-total-row">
-                            <span>Subtotal</span>
-                            <strong class="js-pos-subtotal">0,00</strong>
-                        </div>
-                        <div class="ventas-pos-total-row">
-                            <span>IVA</span>
-                            <strong class="js-pos-iva">0,00</strong>
-                        </div>
-                        <div class="ventas-pos-total-row">
-                            <span>IGTF</span>
-                            <strong class="js-pos-igtf">0,00</strong>
-                        </div>
-                        <div class="ventas-pos-total-row is-main">
-                            <span>Total</span>
-                            <strong><span class="js-pos-total-currency">VES</span> <span class="js-pos-total">0,00</span></strong>
-                        </div>
-                        <div class="ventas-pos-total-row">
-                            <span>Total Bs</span>
-                            <strong>VES <span class="js-pos-total-ves">0,00</span></strong>
-                        </div>
-                        <div class="ventas-pos-total-row">
-                            <span>
-                                Total USD
-                                <small class="ventas-pos-total-note js-pos-total-usd-rate">Sin tasa USD/VES</small>
-                            </span>
-                            <strong>USD <span class="js-pos-total-usd">N/D</span></strong>
-                        </div>
-                    </div>
-
-                    <div class="ventas-pos-actions">
-                        <button type="button" class="btn page-btn-soft js-pos-clear" title="Limpiar ticket (F9)" aria-label="Limpiar ticket">
-                            <i class="bi bi-eraser"></i>
-                            <span>Limpiar</span>
-                        </button>
-                        <button type="button" class="btn page-btn-soft js-pos-open-drafts" data-bs-toggle="modal" data-bs-target="#posDraftModal" title="Cargar borrador (Ctrl+D)" aria-label="Cargar borrador">
-                            <i class="bi bi-folder2-open"></i>
-                            <span>Borradores</span>
-                        </button>
-                        <button type="button" class="btn page-btn-soft js-pos-save-draft" title="Guardar borrador (Ctrl+S)" aria-label="Guardar borrador">
-                            <i class="bi bi-save"></i>
-                            <span>Guardar</span>
-                        </button>
-                        <button type="button" class="btn page-btn-primary js-pos-finalize" title="Procesar pago (F8)" aria-label="Procesar pago">
-                            <i class="bi bi-credit-card-2-front"></i>
-                            <span>Procesar pago</span>
-                        </button>
-                    </div>
-                </div>
-            </aside>
-        </div>
-        <div class="ventas-pos-virtual-keyboard js-pos-virtual-keyboard" hidden>
-            <div class="ventas-pos-virtual-keyboard-head">
-                <strong>Teclado app</strong>
-                <div class="ventas-pos-virtual-keyboard-head-actions">
-                    <button type="button" class="btn page-btn-soft btn-icon-only js-pos-vk-hide" title="Ocultar teclado" aria-label="Ocultar teclado">
-                        <i class="bi bi-keyboard"></i>
-                    </button>
-                </div>
             </div>
-            <div class="ventas-pos-virtual-keyboard-body js-pos-virtual-keyboard-body"></div>
-        </div>
-    @endif
-</section>
-
-@if ($canUsePos)
-<div class="modal fade" id="posKeyboardModeModal" tabindex="-1" aria-labelledby="posKeyboardModeModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-sm">
-        <div class="modal-content ventas-pos-kb-mode-modal">
-            <div class="modal-header">
-                <h2 class="modal-title fs-6" id="posKeyboardModeModalLabel">Seleccionar teclado</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-            </div>
-            <div class="modal-body">
-                <div class="d-grid gap-2" role="group" aria-label="Selector de teclado">
-                    <button type="button" class="btn page-btn-soft js-pos-mobile-kb-mode-btn" data-mode="system" data-bs-dismiss="modal" aria-pressed="false">
-                        <i class="bi bi-phone me-1"></i> Teclado del dispositivo
-                    </button>
-                    <button type="button" class="btn page-btn-soft js-pos-mobile-kb-mode-btn is-active active" data-mode="app" data-bs-dismiss="modal" aria-pressed="true">
-                        <i class="bi bi-grid-3x3-gap me-1"></i> Teclado app
-                    </button>
-                </div>
-                <small class="text-muted d-block mt-2">En modo app, se usa el teclado interno del sistema para evitar que el teclado del telefono tape la vista.</small>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cerrar</button>
             </div>
         </div>
     </div>
@@ -446,104 +627,315 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <div class="ventas-pos-payment-mode js-pos-payment-mode-row">
-                    <label for="pos_payment_mode" class="form-label mb-1">Modo de cobro</label>
-                    <select id="pos_payment_mode" class="form-select js-pos-payment-mode" aria-label="Modo de cobro">
-                        <option value="contado">Contado</option>
-                        <option value="credito">Credito</option>
-                    </select>
-                    <small class="text-muted js-pos-payment-mode-hint">Contado exige pago completo. Credito permite abono inicial y saldo en USD.</small>
-                </div>
+                <div class="ventas-pos-payment-shell">
+                    <section class="ventas-pos-payment-overview">
+                        <div class="ventas-pos-payment-mode js-pos-payment-mode-row">
+                            <label class="form-label mb-1">Modo de cobro</label>
+                            <div class="ventas-pos-payment-mode-toggle js-pos-payment-mode" role="tablist" aria-label="Modo de cobro">
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft is-active js-pos-payment-mode-btn"
+                                    data-mode="contado"
+                                    aria-pressed="true"
+                                    aria-label="Cobro de contado"
+                                >
+                                    <i class="bi bi-cash-coin"></i>
+                                    <span class="d-none d-md-inline">Contado</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft js-pos-payment-mode-btn"
+                                    data-mode="credito"
+                                    aria-pressed="false"
+                                    aria-label="Cobro a credito"
+                                >
+                                    <i class="bi bi-journal-text"></i>
+                                    <span class="d-none d-md-inline">Credito</span>
+                                </button>
+                            </div>
+                            <small class="text-muted js-pos-payment-mode-hint">Contado exige pago completo. Credito permite abono inicial y saldo en USD.</small>
+                        </div>
 
-                <div class="ventas-pos-credit-context js-pos-credit-context" hidden>
-                    <div class="ventas-pos-credit-context-head">
-                        <p class="mb-0 js-pos-credit-context-title">Cuenta a credito seleccionada</p>
-                        <span class="ventas-pos-draft-chip js-pos-credit-document">N/D</span>
-                    </div>
-                    <div class="ventas-pos-credit-context-grid">
-                        <small class="js-pos-credit-customer">Cliente: N/D</small>
-                        <small class="js-pos-credit-total-usd">Total USD: 0,00</small>
-                        <small class="js-pos-credit-abonado-usd">Abonado USD: 0,00</small>
-                        <small class="js-pos-credit-saldo-usd">Saldo USD: 0,00</small>
-                        <small class="js-pos-credit-saldo-ves">Saldo hoy VES: 0,00</small>
-                    </div>
-                </div>
+                        <div class="ventas-pos-credit-context js-pos-credit-context" hidden>
+                            <div class="ventas-pos-credit-context-head">
+                                <p class="mb-0 js-pos-credit-context-title">Cuenta a credito seleccionada</p>
+                                <div class="ventas-pos-credit-context-actions">
+                                    <span class="ventas-pos-draft-chip js-pos-credit-document">N/D</span>
+                                    <button
+                                        type="button"
+                                        class="btn page-btn-soft btn-icon-only ventas-pos-credit-payments-open js-pos-credit-payments-open"
+                                        title="Ver historial de abonos"
+                                        aria-label="Ver historial de abonos"
+                                        disabled
+                                    >
+                                        <i class="bi bi-clock-history"></i>
+                                    </button>
+                                    <a
+                                        href="#"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="btn page-btn-soft btn-icon-only ventas-pos-credit-whatsapp-open js-pos-credit-whatsapp-open is-disabled"
+                                        title="Cobrar por WhatsApp"
+                                        aria-label="Cobrar por WhatsApp"
+                                        aria-disabled="true"
+                                    >
+                                        <i class="bi bi-whatsapp"></i>
+                                    </a>
+                                </div>
+                            </div>
+                            <div class="ventas-pos-credit-context-grid">
+                                <small class="js-pos-credit-customer">Cliente: N/D</small>
+                                <small class="js-pos-credit-total-usd">Total USD: 0,00</small>
+                                <small class="js-pos-credit-abonado-usd">Abonado USD: 0,00</small>
+                                <small class="js-pos-credit-saldo-usd">Saldo USD: 0,00</small>
+                                <small class="js-pos-credit-saldo-ves">Saldo hoy VES: 0,00</small>
+                            </div>
+                        </div>
 
-                <div class="ventas-pos-payment-summary">
-                    <article class="ventas-pos-payment-summary-card">
-                        <span class="js-pos-payment-summary-total-label">Total ticket</span>
-                        <strong class="js-pos-payment-summary-total">VES 0,00 | USD 0,00</strong>
-                    </article>
-                    <article class="ventas-pos-payment-summary-card">
-                        <span>Total pagado</span>
-                        <strong class="js-pos-payment-summary-paid">VES 0,00 | USD 0,00</strong>
-                    </article>
-                    <article class="ventas-pos-payment-summary-card">
-                        <span class="js-pos-payment-summary-pending-label">Pendiente</span>
-                        <strong class="js-pos-payment-summary-pending">VES 0,00 | USD 0,00</strong>
-                    </article>
-                    <article class="ventas-pos-payment-summary-card">
-                        <span>Cambio generado</span>
-                        <strong class="js-pos-payment-summary-change-due">VES 0,00 | USD 0,00</strong>
-                    </article>
-                    <article class="ventas-pos-payment-summary-card">
-                        <span>Cambio asignado</span>
-                        <strong class="js-pos-payment-summary-change-assigned">VES 0,00 | USD 0,00</strong>
-                    </article>
-                    <article class="ventas-pos-payment-summary-card">
-                        <span>Por asignar</span>
-                        <strong class="js-pos-payment-summary-change-pending">VES 0,00 | USD 0,00</strong>
-                    </article>
-                </div>
+                        <article class="ventas-pos-payment-hero">
+                            <div class="ventas-pos-payment-hero-copy">
+                                <span class="ventas-pos-payment-hero-label">Cobro agil desde caja</span>
+                                <h3 class="ventas-pos-payment-hero-title">Revisa el estado del ticket y completa el cobro con pocos toques.</h3>
+                                <p class="ventas-pos-payment-hero-note mb-0 js-pos-payment-hero-note">
+                                    Puedes mezclar pagos o cubrir todo el pendiente con una sola forma.
+                                </p>
+                            </div>
+                            <div class="ventas-pos-payment-hero-status">
+                                <span class="ventas-pos-payment-balance js-pos-payment-balance">Pendiente: 0,00</span>
+                            </div>
+                        </article>
 
-                <div class="ventas-pos-payment-box js-pos-payment-box">
-                    <div class="ventas-pos-payment-head">
-                        <h2 class="ventas-pos-card-title mb-0 js-pos-payment-box-title">Pagos</h2>
-                        <span class="ventas-pos-payment-balance js-pos-payment-balance">Pendiente: 0,00</span>
-                    </div>
-                    <div class="ventas-pos-payment-form">
-                        <select class="form-select js-pos-payment-method" aria-label="Metodo de pago">
-                            <option value="">Metodo de pago</option>
-                        </select>
-                        <input type="number" step="0.01" min="0" class="form-control js-pos-payment-amount" placeholder="Monto">
-                        <input type="text" class="form-control js-pos-payment-ref" placeholder="Referencia (opcional)" maxlength="120">
-                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-payment-add" title="Agregar pago (F4)" aria-label="Agregar pago">
-                            <i class="bi bi-plus-circle"></i>
-                        </button>
-                    </div>
-                    <small class="ventas-pos-payment-equivalence js-pos-payment-equivalence">
-                        Selecciona metodo de pago para ver equivalencia.
-                    </small>
-                    <div class="ventas-pos-payment-list js-pos-payment-list">
-                        <div class="ventas-pos-empty">No hay pagos registrados.</div>
-                    </div>
-                    <div class="ventas-pos-change-box js-pos-change-box" hidden>
+                        <div class="ventas-pos-payment-summary">
+                            <article class="ventas-pos-payment-summary-card is-total">
+                                <span class="js-pos-payment-summary-total-label">Total ticket</span>
+                                <strong class="js-pos-payment-summary-total">VES 0,00 | USD 0,00</strong>
+                            </article>
+                            <article class="ventas-pos-payment-summary-card is-paid">
+                                <span>Total pagado</span>
+                                <strong class="js-pos-payment-summary-paid">VES 0,00 | USD 0,00</strong>
+                            </article>
+                            <article class="ventas-pos-payment-summary-card is-pending">
+                                <span class="js-pos-payment-summary-pending-label">Pendiente</span>
+                                <strong class="js-pos-payment-summary-pending">VES 0,00 | USD 0,00</strong>
+                            </article>
+                            <article class="ventas-pos-payment-summary-card is-change">
+                                <span>Cambio generado</span>
+                                <strong class="js-pos-payment-summary-change-due">VES 0,00 | USD 0,00</strong>
+                            </article>
+                            <article class="ventas-pos-payment-summary-card is-paid">
+                                <span>Cambio asignado</span>
+                                <strong class="js-pos-payment-summary-change-assigned">VES 0,00 | USD 0,00</strong>
+                            </article>
+                            <article class="ventas-pos-payment-summary-card is-pending">
+                                <span>Por asignar</span>
+                                <strong class="js-pos-payment-summary-change-pending">VES 0,00 | USD 0,00</strong>
+                            </article>
+                        </div>
+                    </section>
+
+                    <section class="ventas-pos-payment-box js-pos-payment-box">
                         <div class="ventas-pos-payment-head">
-                            <h3 class="ventas-pos-card-title mb-0">Cambio</h3>
-                            <span class="ventas-pos-payment-balance js-pos-change-balance">Por asignar: VES 0,00 | USD 0,00</span>
+                            <div class="ventas-pos-payment-head-copy">
+                                <p class="ventas-pos-payment-section-kicker mb-1">Registrar movimiento</p>
+                                <h2 class="ventas-pos-card-title mb-0 js-pos-payment-box-title">Pagos</h2>
+                                <p class="ventas-pos-payment-section-note mb-0 js-pos-payment-section-note">Agrega uno o varios pagos en el orden en que los recibes.</p>
+                            </div>
                         </div>
-                        <div class="ventas-pos-payment-form ventas-pos-change-form">
-                            <select class="form-select js-pos-change-method" aria-label="Metodo de cambio">
-                                <option value="">Metodo de cambio</option>
-                            </select>
-                            <input type="number" step="0.01" min="0" class="form-control js-pos-change-amount" placeholder="Monto">
-                            <input type="text" class="form-control js-pos-change-ref" placeholder="Referencia (opcional)" maxlength="120">
-                            <button type="button" class="btn page-btn-soft btn-icon-only js-pos-change-add" title="Asignar cambio" aria-label="Asignar cambio">
-                                <i class="bi bi-arrow-return-left"></i>
-                            </button>
+                        <div class="ventas-pos-payment-form">
+                            <div class="ventas-pos-payment-field ventas-pos-payment-field--method">
+                                <label class="form-label mb-0" for="pos_payment_method">Forma de pago</label>
+                                <select id="pos_payment_method" class="form-select js-pos-payment-method" aria-label="Metodo de pago">
+                                    <option value="">Metodo de pago</option>
+                                </select>
+                            </div>
+                            <div class="ventas-pos-payment-field ventas-pos-payment-field--amount">
+                                <label class="form-label mb-0" for="pos_payment_amount">Monto recibido</label>
+                                <div class="input-group ventas-pos-payment-amount-group">
+                                    <input id="pos_payment_amount" type="text" inputmode="decimal" autocomplete="off" class="form-control js-pos-payment-amount" placeholder="0,00" data-pos-vk-layout="numeric" data-pos-decimals="2">
+                                    <button type="button" class="btn page-btn-soft ventas-pos-payment-fill-pending-btn js-pos-payment-fill-pending" title="Cargar monto completo" aria-label="Cargar monto completo con la forma seleccionada">
+                                        <i class="bi bi-lightning-charge" aria-hidden="true"></i>
+                                        <span class="visually-hidden js-pos-payment-fill-pending-label">Cargar monto completo</span>
+                                    </button>
+                                </div>
+                                <small class="ventas-pos-payment-inline-hint js-pos-payment-fill-pending-hint">Selecciona una forma de pago para cargar el pendiente exacto.</small>
+                            </div>
+                            <div class="ventas-pos-payment-field ventas-pos-payment-field--reference">
+                                <label class="form-label mb-0" for="pos_payment_ref">Referencia</label>
+                                <input id="pos_payment_ref" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="form-control js-pos-payment-ref" placeholder="Solo numeros" maxlength="120" data-pos-vk-layout="numeric" data-pos-digits-only="1">
+                            </div>
+                            <div class="ventas-pos-payment-actions">
+                                <button type="button" class="btn page-btn-primary js-pos-payment-add" title="Agregar pago (F4)" aria-label="Agregar pago">
+                                    <i class="bi bi-plus-circle"></i>
+                                    <span>Agregar pago</span>
+                                </button>
+                            </div>
                         </div>
-                        <div class="ventas-pos-payment-list js-pos-change-list">
-                            <div class="ventas-pos-empty">No hay cambio asignado.</div>
+                        <small class="ventas-pos-payment-equivalence js-pos-payment-equivalence">
+                            Selecciona metodo de pago para ver equivalencia.
+                        </small>
+                        <div class="ventas-pos-payment-list-wrap">
+                            <div class="ventas-pos-payment-list-title">Pagos cargados</div>
+                            <div class="ventas-pos-payment-list js-pos-payment-list">
+                                <div class="ventas-pos-empty">No hay pagos registrados.</div>
+                            </div>
                         </div>
-                    </div>
+                        <div class="ventas-pos-change-box js-pos-change-box" hidden>
+                            <div class="ventas-pos-payment-head">
+                                <div class="ventas-pos-payment-head-copy">
+                                    <p class="ventas-pos-payment-section-kicker mb-1">Devolver diferencia</p>
+                                    <h3 class="ventas-pos-card-title mb-0">Cambio</h3>
+                                    <p class="ventas-pos-payment-section-note mb-0">Asigna el vuelto solo cuando aplique.</p>
+                                </div>
+                                <span class="ventas-pos-payment-balance js-pos-change-balance">Por asignar: VES 0,00 | USD 0,00</span>
+                            </div>
+                            <div class="ventas-pos-payment-form ventas-pos-change-form">
+                                <div class="ventas-pos-payment-field ventas-pos-payment-field--method">
+                                    <label class="form-label mb-0" for="pos_change_method">Forma de cambio</label>
+                                    <select id="pos_change_method" class="form-select js-pos-change-method" aria-label="Metodo de cambio">
+                                        <option value="">Metodo de cambio</option>
+                                    </select>
+                                </div>
+                                <div class="ventas-pos-payment-field ventas-pos-payment-field--amount">
+                                    <label class="form-label mb-0" for="pos_change_amount">Monto a devolver</label>
+                                    <input id="pos_change_amount" type="text" inputmode="decimal" autocomplete="off" class="form-control js-pos-change-amount" placeholder="0,00" data-pos-vk-layout="numeric" data-pos-decimals="2">
+                                </div>
+                                <div class="ventas-pos-payment-field ventas-pos-payment-field--reference">
+                                    <label class="form-label mb-0" for="pos_change_ref">Referencia</label>
+                                    <input id="pos_change_ref" type="text" autocomplete="off" class="form-control js-pos-change-ref" placeholder="Opcional" maxlength="120">
+                                </div>
+                                <div class="ventas-pos-payment-actions">
+                                    <button type="button" class="btn page-btn-soft js-pos-change-add" title="Asignar cambio" aria-label="Asignar cambio">
+                                        <i class="bi bi-arrow-return-left"></i>
+                                        <span>Asignar cambio</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="ventas-pos-payment-list-wrap">
+                                <div class="ventas-pos-payment-list-title">Cambio asignado</div>
+                                <div class="ventas-pos-payment-list js-pos-change-list">
+                                    <div class="ventas-pos-empty">No hay cambio asignado.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Seguir editando</button>
-                <button type="button" class="btn page-btn-primary js-pos-payment-confirm">
+                <button type="button" class="btn page-btn-soft ventas-pos-payment-edit" data-bs-dismiss="modal" aria-label="Seguir editando">
+                    <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                    <span class="ventas-pos-payment-edit-label">Seguir editando</span>
+                </button>
+                <button type="button" class="btn page-btn-primary ventas-pos-payment-confirm js-pos-payment-confirm" title="Completa el pago para emitir">
+                    <span class="ventas-pos-payment-confirm-led js-pos-payment-confirm-led" aria-hidden="true"></span>
                     <i class="bi bi-check2-circle"></i>
                     <span class="js-pos-payment-confirm-label">Cobrar y emitir</span>
                 </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posWebCartPaymentReportModal" tabindex="-1" aria-labelledby="posWebCartPaymentReportModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm modal-fullscreen-sm-down">
+        <div class="modal-content ventas-pos-web-cart-payment-modal">
+            <div class="modal-header">
+                <div class="d-flex flex-column gap-1">
+                    <h2 class="modal-title fs-5" id="posWebCartPaymentReportModalLabel">Detalle del pago reportado</h2>
+                    <span class="ventas-pos-web-cart-payment-alert-badge js-pos-web-cart-payment-modal-badge">Pago reportado</span>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-0 js-pos-web-cart-payment-modal-copy">
+                    Revisa la referencia y los datos reportados antes de registrar el cobro en caja.
+                </p>
+                <div class="ventas-pos-web-cart-payment-alert-highlight">
+                    <article class="ventas-pos-web-cart-payment-alert-highlight-card is-reference">
+                        <span>Referencia</span>
+                        <strong class="js-pos-web-cart-payment-modal-reference">Sin referencia</strong>
+                    </article>
+                    <article class="ventas-pos-web-cart-payment-alert-highlight-card is-total">
+                        <span>Total pedido</span>
+                        <strong class="js-pos-web-cart-payment-modal-total">VES 0,00 | USD 0,00</strong>
+                    </article>
+                </div>
+                <div class="ventas-pos-web-cart-payment-alert-grid">
+                    <article class="ventas-pos-web-cart-payment-alert-meta">
+                        <span>Pedido</span>
+                        <strong class="js-pos-web-cart-payment-modal-order">#0</strong>
+                    </article>
+                    <article class="ventas-pos-web-cart-payment-alert-meta">
+                        <span>Metodo</span>
+                        <strong class="js-pos-web-cart-payment-modal-method">No indicado</strong>
+                    </article>
+                    <article class="ventas-pos-web-cart-payment-alert-meta">
+                        <span>Banco</span>
+                        <strong class="js-pos-web-cart-payment-modal-bank">No indicado</strong>
+                    </article>
+                    <article class="ventas-pos-web-cart-payment-alert-meta">
+                        <span>Cuenta</span>
+                        <strong class="js-pos-web-cart-payment-modal-account">No indicada</strong>
+                    </article>
+                    <article class="ventas-pos-web-cart-payment-alert-meta">
+                        <span>Reportado</span>
+                        <strong class="js-pos-web-cart-payment-modal-reported-at">Sin hora</strong>
+                    </article>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posCreditPaymentsModal" tabindex="-1" aria-labelledby="posCreditPaymentsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered ventas-pos-credit-payments-dialog">
+        <div class="modal-content ventas-pos-credit-payments-modal">
+            <div class="modal-header">
+                <div class="d-flex flex-column gap-1">
+                    <h2 class="modal-title fs-5" id="posCreditPaymentsModalLabel">Historial de abonos</h2>
+                    <span class="ventas-pos-web-cart-payment-alert-badge">Cuenta a credito</span>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="ventas-pos-credit-payments-summary js-pos-credit-payments-summary">Sin cuenta seleccionada.</div>
+                <div class="ventas-pos-credit-payments-list js-pos-credit-payments-list">
+                    <div class="ventas-pos-empty">No hay abonos registrados.</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posPaymentCreditAuthModal" tabindex="-1" aria-labelledby="posPaymentCreditAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posPaymentCreditAuthModalLabel">Autorizar venta a credito</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Un administrador debe aprobar el cambio del ticket a credito desde esta caja.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'payment_mode_credit',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para habilitar credito',
+                    'inputClass' => 'js-pos-payment-credit-password',
+                    'requestClass' => 'js-pos-payment-credit-request',
+                    'statusClass' => 'js-pos-payment-credit-status',
+                    'scanClass' => 'js-pos-payment-credit-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_payment_credit_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-payment-credit-continue">Continuar</button>
             </div>
         </div>
     </div>
@@ -554,18 +946,30 @@
     <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
-                <h2 class="modal-title fs-5" id="posCustomerModalLabel">Registrar cliente rapido</h2>
+                <h2 class="modal-title fs-5 js-pos-customer-modal-title" id="posCustomerModalLabel">Registrar cliente rapido</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <form class="js-pos-customer-form" novalidate>
                 <div class="modal-body">
                     <div class="row g-3">
                         <div class="col-12 col-md-4">
-                            <label for="pos_cliente_rif" class="form-label">RIF / Documento</label>
-                            <input id="pos_cliente_rif" type="text" class="form-control js-pos-customer-rif" maxlength="20" placeholder="J-12345678-9" required>
+                            <label for="pos_cliente_documento_tipo" class="form-label">Tipo documento</label>
+                            <select id="pos_cliente_documento_tipo" class="form-select js-pos-customer-document-type">
+                                <option value="cedula_v" selected>Cédula V</option>
+                                <option value="cedula_e">Cédula E</option>
+                                <option value="rif_j">RIF J</option>
+                                <option value="rif_g">RIF G</option>
+                                <option value="rif_v">RIF V</option>
+                                <option value="rif_e">RIF E</option>
+                                <option value="rif_p">RIF P</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <label for="pos_cliente_documento_numero" class="form-label">Documento</label>
+                            <input id="pos_cliente_documento_numero" type="text" class="form-control js-pos-customer-rif" maxlength="10" inputmode="numeric" pattern="[0-9]*" data-pos-digits-only="1" data-pos-vk-layout="numeric" placeholder="00000000" required>
                             <div class="invalid-feedback js-pos-customer-error-rif"></div>
                         </div>
-                        <div class="col-12 col-md-8">
+                        <div class="col-12 col-md-4">
                             <label for="pos_cliente_razon" class="form-label">Nombre o razon social</label>
                             <input id="pos_cliente_razon" type="text" class="form-control js-pos-customer-name" maxlength="150" placeholder="Nombre del cliente" required>
                             <div class="invalid-feedback js-pos-customer-error-razon_social"></div>
@@ -576,8 +980,33 @@
                             <div class="invalid-feedback js-pos-customer-error-email"></div>
                         </div>
                         <div class="col-12 col-md-6">
-                            <label for="pos_cliente_telefono" class="form-label">Telefono</label>
-                            <input id="pos_cliente_telefono" type="text" class="form-control js-pos-customer-phone" maxlength="50" placeholder="+58 412-0000000">
+                            <label for="pos_cliente_telefono" class="form-label">WhatsApp</label>
+                            <div class="input-group">
+                                <input id="pos_cliente_telefono_codigo" type="text" class="form-control js-pos-customer-phone-country" list="pos_customer_country_codes" maxlength="5" inputmode="tel" autocomplete="off" value="+58" placeholder="+58">
+                                <input id="pos_cliente_telefono" type="text" class="form-control js-pos-customer-phone" maxlength="15" inputmode="numeric" pattern="[0-9]*" data-pos-digits-only="1" data-pos-vk-layout="numeric" placeholder="4120000000">
+                            </div>
+                            <datalist id="pos_customer_country_codes">
+                                <option value="+58" label="🇻🇪 Venezuela (+58)"></option>
+                                <option value="+1" label="🇺🇸 Estados Unidos (+1)"></option>
+                                <option value="+57" label="🇨🇴 Colombia (+57)"></option>
+                                <option value="+51" label="🇵🇪 Peru (+51)"></option>
+                                <option value="+56" label="🇨🇱 Chile (+56)"></option>
+                                <option value="+54" label="🇦🇷 Argentina (+54)"></option>
+                                <option value="+52" label="🇲🇽 Mexico (+52)"></option>
+                                <option value="+34" label="🇪🇸 Espana (+34)"></option>
+                                <option value="+593" label="🇪🇨 Ecuador (+593)"></option>
+                                <option value="+595" label="🇵🇾 Paraguay (+595)"></option>
+                                <option value="+598" label="🇺🇾 Uruguay (+598)"></option>
+                                <option value="+591" label="🇧🇴 Bolivia (+591)"></option>
+                                <option value="+507" label="🇵🇦 Panama (+507)"></option>
+                                <option value="+506" label="🇨🇷 Costa Rica (+506)"></option>
+                                <option value="+503" label="🇸🇻 El Salvador (+503)"></option>
+                                <option value="+502" label="🇬🇹 Guatemala (+502)"></option>
+                                <option value="+504" label="🇭🇳 Honduras (+504)"></option>
+                                <option value="+505" label="🇳🇮 Nicaragua (+505)"></option>
+                                <option value="+53" label="🇨🇺 Cuba (+53)"></option>
+                                <option value="+55" label="🇧🇷 Brasil (+55)"></option>
+                            </datalist>
                             <div class="invalid-feedback js-pos-customer-error-telefono"></div>
                         </div>
                         <div class="col-12">
@@ -592,7 +1021,7 @@
                         <i class="bi bi-x-lg"></i>
                     </button>
                     <button type="submit" class="btn page-btn-primary btn-icon-only js-pos-customer-submit" title="Guardar cliente" aria-label="Guardar cliente">
-                        <i class="bi bi-check2-circle"></i>
+                        <i class="bi bi-check2-circle js-pos-customer-submit-icon"></i>
                     </button>
                 </div>
             </form>
@@ -600,7 +1029,7 @@
     </div>
 </div>
 
-<div class="modal fade" id="posCustomerListModal" tabindex="-1" aria-labelledby="posCustomerListModalLabel" aria-hidden="true">
+<div class="modal fade ventas-pos-utility-modal" id="posCustomerListModal" tabindex="-1" aria-labelledby="posCustomerListModalLabel" aria-hidden="true" data-bs-backdrop="false" data-bs-focus="false">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
@@ -608,7 +1037,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <div class="input-group mb-3">
+                <div class="input-group mb-3 ventas-pos-modal-search">
                     <span class="input-group-text"><i class="bi bi-search"></i></span>
                     <input
                         type="search"
@@ -626,6 +1055,65 @@
     </div>
 </div>
 
+<div class="modal fade" id="posCustomerEditAuthModal" tabindex="-1" aria-labelledby="posCustomerEditAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posCustomerEditAuthModalLabel">Autorizar edicion de cliente</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">Se requiere aprobacion de administrador para editar datos de clientes desde esta caja.</p>
+                <p class="small text-muted mb-3 js-pos-customer-edit-target">Selecciona un cliente valido para continuar.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'customer_edit',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para editar cliente',
+                    'inputClass' => 'js-pos-customer-edit-password',
+                    'requestClass' => 'js-pos-customer-edit-request',
+                    'statusClass' => 'js-pos-customer-edit-status',
+                    'scanClass' => 'js-pos-customer-edit-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_customer_edit_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-customer-edit-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posCreditLoadAuthModal" tabindex="-1" aria-labelledby="posCreditLoadAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posCreditLoadAuthModalLabel">Autorizar carga de credito</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Un administrador debe aprobar la carga de esta cuenta a credito para registrar abonos desde la caja.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'credit_account_load',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para cargar cuenta a credito',
+                    'inputClass' => 'js-pos-credit-load-password',
+                    'requestClass' => 'js-pos-credit-load-request',
+                    'statusClass' => 'js-pos-credit-load-status',
+                    'scanClass' => 'js-pos-credit-load-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_credit_load_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-credit-load-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="posCashOpenModal" tabindex="-1" aria-labelledby="posCashOpenModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-sm">
         <div class="modal-content">
@@ -633,14 +1121,19 @@
                 <h2 class="modal-title fs-5" id="posCashOpenModalLabel">Abrir caja</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
-            <form class="js-pos-cash-open-form" novalidate>
+            <form class="js-pos-cash-open-form" autocomplete="off" novalidate>
                 <div class="modal-body">
                     <div class="ventas-pos-cash-open-rows js-pos-cash-open-rows">
                         <div class="ventas-pos-empty">No hay metodos configurados para apertura.</div>
                     </div>
                     <div class="mb-0 mt-3">
                         <label for="pos_cash_open_note" class="form-label">Nota</label>
-                        <input id="pos_cash_open_note" type="text" class="form-control js-pos-cash-open-note" maxlength="180" placeholder="Observacion de apertura">
+                        <input id="pos_cash_open_note" type="text" class="form-control js-pos-cash-open-note" maxlength="180" placeholder="Observacion de apertura" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-form-type="other" data-lpignore="true" data-1p-ignore="true">
+                    </div>
+                    <div class="mt-3">
+                        <div class="small text-muted js-pos-cash-open-auth-note">
+                            Si tu perfil requiere autorizacion, se solicitara al confirmar la apertura.
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -652,6 +1145,35 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posCashOpenAuthModal" tabindex="-1" aria-labelledby="posCashOpenAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posCashOpenAuthModalLabel">Autorizar apertura de caja</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Un administrador debe aprobar la apertura de caja desde esta caja.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'cash_open',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para abrir caja',
+                    'inputClass' => 'js-pos-cash-open-admin-password',
+                    'requestClass' => 'js-pos-cash-open-admin-request',
+                    'statusClass' => 'js-pos-cash-open-admin-status',
+                    'scanClass' => 'js-pos-cash-open-admin-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_cash_open_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-cash-open-continue">Continuar</button>
+            </div>
         </div>
     </div>
 </div>
@@ -900,6 +1422,63 @@
     </div>
 </div>
 
+<div class="modal fade" id="posLinkScannerAccessModal" tabindex="-1" aria-labelledby="posLinkScannerAccessModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posLinkScannerAccessModalLabel">Autorizar enlace de escaner</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Un administrador debe aprobar el acceso remoto al escaner desde esta caja.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'remote_scanner_access',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para enlazar escaner',
+                    'inputClass' => 'js-pos-link-access-password',
+                    'requestClass' => 'js-pos-link-access-request',
+                    'statusClass' => 'js-pos-link-access-status',
+                    'scanClass' => 'js-pos-link-access-scan',
+                    'showScan' => true,
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-link-access-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posRatesAutoAuthModal" tabindex="-1" aria-labelledby="posRatesAutoAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posRatesAutoAuthModalLabel">Autorizar actualizacion de tasas</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Se requiere autorizacion admin para actualizar tasas automaticas desde esta caja.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'rates_auto_update',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para actualizar tasas',
+                    'inputClass' => 'js-pos-rates-auto-access-password',
+                    'requestClass' => 'js-pos-rates-auto-access-request',
+                    'statusClass' => 'js-pos-rates-auto-access-status',
+                    'scanClass' => 'js-pos-rates-auto-access-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_rates_auto_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-rates-auto-access-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="posLinkScannerModal" tabindex="-1" aria-labelledby="posLinkScannerModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-md-down">
         <div class="modal-content pos-link-modal-content">
@@ -981,8 +1560,8 @@
     </div>
 </div>
 
-<div class="modal fade" id="posDraftModal" tabindex="-1" aria-labelledby="posDraftModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
+<div class="modal fade ventas-pos-utility-modal" id="posDraftModal" tabindex="-1" aria-labelledby="posDraftModalLabel" aria-hidden="true" data-bs-backdrop="false" data-bs-focus="false">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5" id="posDraftModalLabel">Borradores, carritos web y cuentas a credito</h2>
@@ -991,19 +1570,22 @@
             <div class="modal-body">
                 <div class="btn-group ventas-pos-draft-tabs mb-3 w-100" role="tablist" aria-label="Origen del ticket">
                     <button type="button" class="btn page-btn-soft js-pos-draft-tab is-active" data-target="drafts" aria-selected="true">
-                        <i class="bi bi-journal-text me-1"></i>
-                        Borradores de caja
+                        <i class="bi bi-journal-text me-1 ventas-pos-draft-tab-icon"></i>
+                        <span class="ventas-pos-draft-tab-label-full">Borradores de caja</span>
+                        <span class="ventas-pos-draft-tab-label-short">Caja</span>
                     </button>
                     <button type="button" class="btn page-btn-soft js-pos-draft-tab" data-target="web" aria-selected="false">
-                        <i class="bi bi-bag-check me-1"></i>
-                        Carritos web
+                        <i class="bi bi-bag-check me-1 ventas-pos-draft-tab-icon"></i>
+                        <span class="ventas-pos-draft-tab-label-full">Carritos web</span>
+                        <span class="ventas-pos-draft-tab-label-short">Carrito</span>
                     </button>
                     <button type="button" class="btn page-btn-soft js-pos-draft-tab" data-target="credits" aria-selected="false">
-                        <i class="bi bi-cash-stack me-1"></i>
-                        Cuentas a credito
+                        <i class="bi bi-cash-stack me-1 ventas-pos-draft-tab-icon"></i>
+                        <span class="ventas-pos-draft-tab-label-full">Cuentas a credito</span>
+                        <span class="ventas-pos-draft-tab-label-short">Credito</span>
                     </button>
                 </div>
-                <div class="input-group mb-3">
+                <div class="input-group mb-3 ventas-pos-modal-search">
                     <span class="input-group-text"><i class="bi bi-search"></i></span>
                     <input
                         type="search"
@@ -1045,21 +1627,28 @@
                 <h2 class="modal-title fs-5" id="posExitAuthModalLabel">Salir del panel POS</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
-            <form class="js-pos-exit-auth-form" novalidate>
+            <form class="js-pos-exit-auth-form" autocomplete="off" novalidate>
                 <div class="modal-body">
                     <p class="small text-muted mb-2">Para cerrar esta vista debes validar una clave de administrador.</p>
                     <label for="pos_exit_admin_password" class="form-label">Clave admin</label>
                     <div class="input-group ventas-pos-auth-scan-group">
                         <input
                             id="pos_exit_admin_password"
-                            type="password"
-                            class="form-control js-pos-exit-admin-password"
+                            type="text"
+                            name="pos_exit_admin_secret"
+                            class="form-control ventas-pos-masked-secret js-pos-exit-admin-password"
                             placeholder="Ingresa o escanea la clave admin"
-                            autocomplete="current-password"
+                            autocomplete="off"
+                            autocapitalize="off"
+                            autocorrect="off"
+                            spellcheck="false"
+                            data-form-type="other"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
                             maxlength="120"
                             required
                         >
-                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-exit-auth-scan" title="Escanear clave admin" aria-label="Escanear clave admin">
+                        <button type="button" class="btn page-btn-soft btn-icon-only d-md-none js-pos-exit-auth-scan" title="Escanear clave admin" aria-label="Escanear clave admin">
                             <i class="bi bi-qr-code-scan"></i>
                         </button>
                     </div>
@@ -1084,32 +1673,30 @@
                 <h2 class="modal-title fs-5 js-pos-delete-auth-title" id="posDraftDeleteAuthModalLabel">Eliminar borrador</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
-            <form class="js-pos-draft-delete-auth-form" novalidate>
+            <form class="js-pos-draft-delete-auth-form" autocomplete="off" novalidate>
                 <div class="modal-body">
                     <p class="small text-muted mb-2 js-pos-delete-auth-note">Solo un administrador puede eliminar un borrador y liberar su reserva de stock.</p>
                     <input type="hidden" class="js-pos-draft-delete-id" value="">
                     <input type="hidden" class="js-pos-draft-delete-target-type" value="draft">
-                    <label for="pos_draft_delete_admin_password" class="form-label js-pos-delete-auth-password-label">Clave admin</label>
-                    <div class="input-group ventas-pos-auth-scan-group js-pos-delete-auth-password-group">
-                        <input
-                            id="pos_draft_delete_admin_password"
-                            type="password"
-                            class="form-control js-pos-draft-delete-admin-password"
-                            placeholder="Ingresa o escanea la clave admin"
-                            autocomplete="off"
-                            maxlength="120"
-                            required
-                        >
-                        <button type="button" class="btn page-btn-soft btn-icon-only js-pos-draft-delete-scan" title="Escanear clave admin" aria-label="Escanear clave admin">
-                            <i class="bi bi-qr-code-scan"></i>
-                        </button>
-                    </div>
+                    @include('ventas.panel.partials.admin-approval-field', [
+                        'actionKey' => 'draft_delete',
+                        'label' => 'Clave admin',
+                        'placeholder' => 'Ingresa o escanea la clave admin',
+                        'wrapperClass' => 'js-pos-delete-auth-password-group',
+                        'labelClass' => 'js-pos-delete-auth-password-label',
+                        'inputClass' => 'js-pos-draft-delete-admin-password',
+                        'requestClass' => 'js-pos-draft-delete-admin-request',
+                        'statusClass' => 'js-pos-draft-delete-admin-status',
+                        'scanClass' => 'js-pos-draft-delete-scan',
+                        'inputId' => 'pos_draft_delete_admin_password',
+                        'showScan' => true,
+                    ])
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn page-btn-soft btn-icon-only" data-bs-dismiss="modal" title="Cancelar" aria-label="Cancelar">
                         <i class="bi bi-x-lg"></i>
                     </button>
-                    <button type="submit" class="btn page-btn-primary btn-icon-only js-pos-draft-delete-submit js-pos-delete-auth-submit" title="Eliminar borrador" aria-label="Eliminar borrador">
+                    <button type="submit" class="btn btn-icon-only js-pos-draft-delete-submit js-pos-delete-auth-submit ventas-pos-danger-btn" title="Eliminar borrador" aria-label="Eliminar borrador">
                         <i class="bi bi-trash3"></i>
                     </button>
                 </div>
@@ -1125,7 +1712,7 @@
                 <h2 class="modal-title fs-5" id="posDraftTransferModalLabel">Transferir borrador</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
-            <form class="js-pos-draft-transfer-form" novalidate>
+            <form class="js-pos-draft-transfer-form" autocomplete="off" novalidate>
                 <div class="modal-body">
                     <p class="small text-muted mb-2 js-pos-draft-transfer-note">Transfiere este borrador a otra caja de la misma sucursal.</p>
                     <input type="hidden" class="js-pos-draft-transfer-id" value="">
@@ -1133,16 +1720,20 @@
                     <select id="pos_draft_transfer_target" class="form-select js-pos-draft-transfer-target" required>
                         <option value="">Selecciona caja destino</option>
                     </select>
-                    <label for="pos_draft_transfer_admin_password" class="form-label mt-2 js-pos-draft-transfer-password-label">Clave admin</label>
-                    <div class="js-pos-draft-transfer-password-group">
-                        <input
-                            id="pos_draft_transfer_admin_password"
-                            type="password"
-                            class="form-control js-pos-draft-transfer-admin-password"
-                            placeholder="Ingresa clave admin"
-                            autocomplete="off"
-                            maxlength="120"
-                        >
+                    <div class="mt-2">
+                        @include('ventas.panel.partials.admin-approval-field', [
+                            'actionKey' => 'draft_transfer',
+                            'label' => 'Clave admin',
+                            'placeholder' => 'Ingresa clave admin',
+                            'wrapperClass' => 'js-pos-draft-transfer-password-group',
+                            'labelClass' => 'js-pos-draft-transfer-password-label',
+                            'inputClass' => 'js-pos-draft-transfer-admin-password',
+                            'requestClass' => 'js-pos-draft-transfer-admin-request',
+                            'statusClass' => 'js-pos-draft-transfer-admin-status',
+                            'inputId' => 'pos_draft_transfer_admin_password',
+                            'scanClass' => 'js-pos-draft-transfer-scan',
+                            'showScan' => true,
+                        ])
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -1158,46 +1749,344 @@
     </div>
 </div>
 
-<div class="modal fade" id="posScannerModal" tabindex="-1" aria-labelledby="posScannerModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
+<div class="modal fade" id="posQuickProductModal" tabindex="-1" aria-labelledby="posQuickProductModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-md">
         <div class="modal-content">
             <div class="modal-header">
-                <h2 class="modal-title fs-5" id="posScannerModalLabel">Lector de codigo / QR</h2>
+                <h2 class="modal-title fs-5" id="posQuickProductModalLabel">Producto rapido</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <form class="js-pos-quick-product-form" autocomplete="off" novalidate>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3 js-pos-quick-product-helper">
+                        Crea un producto simple de forma rapida para venderlo de inmediato.
+                    </p>
+                    <div class="row g-2">
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_product_sku" class="form-label">SKU</label>
+                            <div class="input-group">
+                                <input
+                                    id="pos_quick_product_sku"
+                                    type="text"
+                                    class="form-control js-pos-quick-product-sku"
+                                    maxlength="60"
+                                    autocomplete="off"
+                                    placeholder="Escanea o escribe el SKU"
+                                    required
+                                >
+                                <button type="button" class="btn page-btn-soft btn-icon-only d-md-none js-pos-quick-product-sku-scanner" title="Escanear SKU" aria-label="Escanear SKU">
+                                    <i class="bi bi-qr-code-scan"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_product_currency" class="form-label">Moneda</label>
+                            <select id="pos_quick_product_currency" class="form-select js-pos-quick-product-currency" required>
+                                <option value="VES">VES</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label for="pos_quick_product_name" class="form-label">Nombre</label>
+                            <input
+                                id="pos_quick_product_name"
+                                type="text"
+                                class="form-control js-pos-quick-product-name"
+                                maxlength="120"
+                                autocomplete="off"
+                                placeholder="Nombre del producto"
+                                required
+                            >
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_product_price" class="form-label">Precio base</label>
+                            <input
+                                id="pos_quick_product_price"
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                inputmode="decimal"
+                                class="form-control js-pos-quick-product-price"
+                                placeholder="0.00"
+                                required
+                            >
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_product_unit" class="form-label">Unidad</label>
+                            <select id="pos_quick_product_unit" class="form-select js-pos-quick-product-unit"></select>
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_product_category" class="form-label">Categoria</label>
+                            <select id="pos_quick_product_category" class="form-select js-pos-quick-product-category">
+                                <option value="">Sin categoria</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_product_tax" class="form-label">Impuesto</label>
+                            <select id="pos_quick_product_tax" class="form-select js-pos-quick-product-tax">
+                                <option value="">Sin impuesto</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label for="pos_quick_product_desc" class="form-label">Descripcion (opcional)</label>
+                            <textarea
+                                id="pos_quick_product_desc"
+                                class="form-control js-pos-quick-product-description"
+                                rows="2"
+                                maxlength="300"
+                                placeholder="Descripcion corta del producto"
+                            ></textarea>
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <div class="small text-muted js-pos-quick-product-auth-note">
+                            Si tu perfil requiere autorizacion, se solicitara al confirmar el producto.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn page-btn-primary js-pos-quick-product-submit">Crear producto</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posQuickProductAuthModal" tabindex="-1" aria-labelledby="posQuickProductAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posQuickProductAuthModalLabel">Autorizar producto rapido</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <div class="row g-3">
-                    <div class="col-12 col-lg-7">
-                        <div class="product-scanner-video-wrap">
-                            <video class="js-pos-scanner-video" playsinline muted></video>
+                <p class="small text-muted mb-3">Un administrador debe aprobar el registro rapido del producto.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'quick_product',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para crear producto rapido',
+                    'inputClass' => 'js-pos-quick-product-admin-password',
+                    'requestClass' => 'js-pos-quick-product-admin-request',
+                    'statusClass' => 'js-pos-quick-product-admin-status',
+                    'scanClass' => 'js-pos-quick-product-admin-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_quick_product_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-quick-product-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posQuickStockModal" tabindex="-1" aria-labelledby="posQuickStockModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-md">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posQuickStockModalLabel">Stock rapido</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <form class="js-pos-quick-stock-form" autocomplete="off" novalidate>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3 js-pos-quick-stock-helper">
+                        Suma stock de forma rapida para un producto simple.
+                    </p>
+                    <div class="row g-2">
+                        <div class="col-12">
+                            <label for="pos_quick_stock_product_search" class="form-label">Producto</label>
+                            <input type="hidden" id="pos_quick_stock_product" class="js-pos-quick-stock-product" value="">
+                            <div class="input-group">
+                                <input
+                                    id="pos_quick_stock_product_search"
+                                    type="text"
+                                    name="pos_quick_stock_product_lookup"
+                                    class="form-control js-pos-quick-stock-product-search"
+                                    autocomplete="new-password"
+                                    autocapitalize="off"
+                                    autocorrect="off"
+                                    spellcheck="false"
+                                    data-lpignore="true"
+                                    data-1p-ignore="true"
+                                    placeholder="Selecciona un producto"
+                                    readonly
+                                    role="button"
+                                    aria-haspopup="dialog"
+                                    required
+                                >
+                                <button type="button" class="btn page-btn-soft btn-icon-only js-pos-open-quick-stock-product-picker" title="Buscar producto en lista" aria-label="Buscar producto en lista">
+                                    <i class="bi bi-search"></i>
+                                </button>
+                                <button type="button" class="btn page-btn-soft btn-icon-only d-md-none js-pos-quick-stock-product-scanner" title="Escanear producto" aria-label="Escanear producto">
+                                    <i class="bi bi-qr-code-scan"></i>
+                                </button>
+                            </div>
                         </div>
-                        <div class="pos-scanner-cart mt-2 js-pos-scanner-cart">
-                            <div class="pos-scanner-cart-head">
-                                <strong>Items escaneados</strong>
-                                <span class="js-pos-scanner-cart-count">0</span>
-                            </div>
-                            <div class="product-scanner-status js-pos-scanner-status-mobile mt-2">Listo para escanear.</div>
-                            <div class="pos-scanner-cart-list js-pos-scanner-cart-list mt-2">
-                                <div class="ventas-pos-empty">Sin productos escaneados.</div>
-                            </div>
+                        <div class="col-12">
+                            <label for="pos_quick_stock_warehouse" class="form-label">Almacen</label>
+                            <select id="pos_quick_stock_warehouse" class="form-select js-pos-quick-stock-warehouse">
+                                <option value="">Almacen por defecto de sucursal</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_stock_qty" class="form-label">Cantidad a sumar</label>
+                            <input
+                                id="pos_quick_stock_qty"
+                                type="text"
+                                inputmode="numeric"
+                                data-pos-vk-layout="numeric"
+                                class="form-control js-pos-quick-stock-qty"
+                                placeholder="Cantidad a sumar"
+                                autocomplete="off"
+                                required
+                            >
+                        </div>
+                        <div class="col-12 col-sm-6">
+                            <label for="pos_quick_stock_cost" class="form-label">Costo promedio (opcional)</label>
+                            <input
+                                id="pos_quick_stock_cost"
+                                type="text"
+                                inputmode="decimal"
+                                data-pos-vk-layout="numeric"
+                                class="form-control js-pos-quick-stock-cost"
+                                placeholder="Costo promedio"
+                                autocomplete="off"
+                            >
                         </div>
                     </div>
-                    <div class="col-12 col-lg-5 d-flex flex-column gap-2">
-                        <select class="form-select js-pos-scanner-camera">
-                            <option value="">Camara por defecto</option>
-                        </select>
-                        <div class="d-flex gap-2">
-                            <button type="button" class="btn page-btn-soft flex-fill js-pos-scanner-start">
-                                <i class="bi bi-camera-video me-1"></i>
-                                Iniciar
-                            </button>
-                            <button type="button" class="btn page-btn-soft flex-fill js-pos-scanner-stop">
-                                <i class="bi bi-pause-circle me-1"></i>
-                                Detener
-                            </button>
+                    <div class="mt-2">
+                        <div class="small text-muted js-pos-quick-stock-auth-note">
+                            Si tu perfil requiere autorizacion, se solicitara al guardar el ajuste.
                         </div>
-                        <input type="file" accept="image/*" class="form-control js-pos-scanner-file">
-                        <div class="product-scanner-status js-pos-scanner-status">Listo para escanear.</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn page-btn-primary js-pos-quick-stock-submit">Guardar stock</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posQuickStockAuthModal" tabindex="-1" aria-labelledby="posQuickStockAuthModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posQuickStockAuthModalLabel">Autorizar stock rapido</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Un administrador debe aprobar el ajuste rapido de stock.</p>
+                @include('ventas.panel.partials.admin-approval-field', [
+                    'actionKey' => 'quick_stock',
+                    'label' => 'Clave admin',
+                    'placeholder' => 'Clave admin para guardar stock rapido',
+                    'inputClass' => 'js-pos-quick-stock-admin-password',
+                    'requestClass' => 'js-pos-quick-stock-admin-request',
+                    'statusClass' => 'js-pos-quick-stock-admin-status',
+                    'scanClass' => 'js-pos-quick-stock-admin-scan',
+                    'showScan' => true,
+                    'inputId' => 'pos_quick_stock_admin_password',
+                ])
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn page-btn-primary js-pos-quick-stock-continue">Continuar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posQuickStockProductPickerModal" tabindex="-1" aria-labelledby="posQuickStockProductPickerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="posQuickStockProductPickerModalLabel">Seleccionar producto</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="input-group mb-3">
+                    <span class="input-group-text"><i class="bi bi-search"></i></span>
+                    <input
+                        type="search"
+                        name="pos_quick_stock_picker_lookup"
+                        class="form-control js-pos-quick-stock-picker-search"
+                        placeholder="Buscar por nombre, SKU o codigo..."
+                        maxlength="150"
+                        autocomplete="new-password"
+                        autocapitalize="off"
+                        autocorrect="off"
+                        spellcheck="false"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                    >
+                </div>
+                <div class="ventas-pos-product-picker-list js-pos-quick-stock-picker-list">
+                    <div class="ventas-pos-empty">Cargando productos...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="posScannerModal" tabindex="-1" aria-labelledby="posScannerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
+        <div class="modal-content pos-scanner-modal-content">
+            <div class="modal-header pos-scanner-modal-header">
+                <h2 class="modal-title fs-5" id="posScannerModalLabel">Lector de codigo / QR</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body pos-scanner-modal-body">
+                <div class="pos-scanner-layout">
+                    <div class="pos-scanner-stage">
+                        <div class="product-scanner-video-wrap pos-scanner-video-shell">
+                            <video class="js-pos-scanner-video" playsinline muted></video>
+                            <div class="pos-scanner-video-overlay">
+                                <div class="pos-scanner-focus-frame" aria-hidden="true"></div>
+                                <div class="pos-scanner-overlay-top">
+                                    <div class="product-scanner-status pos-scanner-status-chip js-pos-scanner-status-mobile">Listo para escanear.</div>
+                                    <button type="button" class="btn pos-scanner-close-btn" data-bs-dismiss="modal" title="Cerrar scanner" aria-label="Cerrar scanner">
+                                        <i class="bi bi-x-lg"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="pos-scanner-controls">
+                            <div class="pos-scanner-action-stack">
+                                <button type="button" class="btn page-btn-soft pos-scanner-action-btn js-pos-scanner-start" title="Iniciar camara" aria-label="Iniciar camara">
+                                    <i class="bi bi-play-fill"></i>
+                                </button>
+                                <button type="button" class="btn page-btn-soft pos-scanner-action-btn js-pos-scanner-stop" title="Detener camara" aria-label="Detener camara">
+                                    <i class="bi bi-stop-fill"></i>
+                                </button>
+                                <button type="button" class="btn page-btn-soft pos-scanner-action-btn js-pos-scanner-camera-switch" title="Cambiar camara" aria-label="Cambiar camara">
+                                    <i class="bi bi-arrow-repeat"></i>
+                                </button>
+                                <label class="btn page-btn-soft pos-scanner-action-btn pos-scanner-file-btn" title="Escanear desde imagen" aria-label="Escanear desde imagen">
+                                    <input type="file" accept="image/*" class="visually-hidden js-pos-scanner-file">
+                                    <i class="bi bi-image"></i>
+                                </label>
+                            </div>
+                            <div class="product-scanner-status js-pos-scanner-status">Listo para escanear.</div>
+                        </div>
+                    </div>
+                    <div class="pos-scanner-cart js-pos-scanner-cart">
+                        <div class="pos-scanner-cart-head">
+                            <div class="pos-scanner-cart-heading">
+                                <strong>Items escaneados</strong>
+                                <small>Se agregan directo a la venta</small>
+                            </div>
+                            <span class="js-pos-scanner-cart-count">0</span>
+                        </div>
+                        <div class="pos-scanner-cart-list js-pos-scanner-cart-list mt-2">
+                            <div class="ventas-pos-empty">Sin productos escaneados.</div>
+                        </div>
+                        <button type="button" class="btn page-btn-primary pos-scanner-cart-cta" data-bs-dismiss="modal">
+                            <i class="bi bi-bag-check me-1"></i>
+                            Continuar venta
+                        </button>
                     </div>
                 </div>
             </div>
@@ -1263,14 +2152,23 @@
 </div>
 
 <div class="modal fade" id="posHelpModal" tabindex="-1" aria-labelledby="posHelpModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5" id="posHelpModalLabel">Atajos de teclado para cajera</h2>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
-            <div class="modal-body">
-                <div class="table-responsive">
+            <div class="modal-body ventas-pos-help-modal-body">
+                <div class="ventas-pos-help-shell">
+                    <p class="ventas-pos-help-note mb-3">
+                        Los atajos se agrupan por seccion. Al pasar el mouse sobre un control tambien veras su combinacion en el tooltip.
+                    </p>
+                    <nav class="ventas-pos-help-tabs-wrap" aria-label="Secciones de atajos del POS">
+                        <div class="nav nav-pills ventas-pos-help-tabs js-pos-help-tabs" role="tablist"></div>
+                    </nav>
+                    <div class="tab-content ventas-pos-help-panels js-pos-help-panels"></div>
+                </div>
+                <div class="table-responsive ventas-pos-help-legacy" hidden>
                     <table class="table products-table mb-0">
                         <thead>
                             <tr>
@@ -1286,7 +2184,7 @@
                             <tr><td><span class="master-code-chip">Shift + F3</span></td><td>Abrir lista de clientes.</td></tr>
                             <tr><td><span class="master-code-chip">F4</span></td><td>Agregar pago o abrir cobro.</td></tr>
                             <tr><td><span class="master-code-chip">Shift + F4</span></td><td>Agregar cambio o enfocar la seccion de cambio.</td></tr>
-                            <tr><td><span class="master-code-chip">F6</span></td><td>Cambiar entre modo manual y lector.</td></tr>
+                            <tr><td><span class="master-code-chip">F6</span></td><td>Abrir lector por camara para productos.</td></tr>
                             <tr><td><span class="master-code-chip">F7</span></td><td>Abrir calculadora rapida.</td></tr>
                             <tr><td><span class="master-code-chip">F8</span></td><td>Abrir el cobro y confirmar la venta.</td></tr>
                             <tr><td><span class="master-code-chip">F9</span></td><td>Limpiar ticket actual.</td></tr>

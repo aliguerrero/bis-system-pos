@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -13,41 +13,98 @@
 
 <section
     id="proveedores-app"
-    class="proveedores-layout"
+    class="products-layout proveedores-layout"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-list-url="{{ route('inventario.proveedores.list') }}"
     data-options-url="{{ route('inventario.proveedores.options') }}"
     data-products-url-template="{{ route('inventario.proveedores.products', ['proveedor' => '__id__']) }}"
     data-store-url="{{ route('inventario.proveedores.store') }}"
     data-update-url-template="{{ route('inventario.proveedores.update', ['proveedor' => '__id__']) }}"
     data-delete-url-template="{{ route('inventario.proveedores.destroy', ['proveedor' => '__id__']) }}"
+    data-deactivate-url-template="{{ route('inventario.proveedores.deactivate', ['proveedor' => '__id__']) }}"
 >
     <article class="products-card proveedores-card">
         <div class="products-toolbar">
             <div class="products-toolbar-main">
-                <input
-                    type="search"
-                    class="form-control products-search js-proveedor-search"
-                    placeholder="Buscar por RIF, razon social, categoria o contacto..."
-                    maxlength="120"
-                >
-                <button
-                    type="button"
-                    class="btn products-refresh-btn js-proveedor-refresh"
-                    title="Actualizar proveedores"
-                    aria-label="Actualizar proveedores"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
-                <button
-                    type="button"
-                    class="btn page-btn-primary btn-icon-only js-proveedor-create"
-                    title="Nuevo proveedor"
-                    aria-label="Nuevo proveedor"
-                >
-                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
-                </button>
+                <div class="inventory-toolbar-copy">
+                    <span class="page-kicker mb-1">Inventario</span>
+                    <strong>Proveedores</strong>
+                </div>
+                <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de proveedores">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-proveedor-refresh"
+                        title="Actualizar proveedores"
+                        aria-label="Actualizar proveedores"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-proveedor-fullscreen"
+                        title="Pantalla completa"
+                        aria-label="Pantalla completa"
+                        aria-pressed="false"
+                    >
+                        <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-primary btn-icon-only js-proveedor-create"
+                        title="Nuevo proveedor"
+                        aria-label="Nuevo proveedor"
+                    >
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
         </div>
+
+        <details class="ventas-control-disclosure inventory-control-disclosure">
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-search-shell">
+                    <input
+                        type="search"
+                        class="form-control products-search js-proveedor-search"
+                        placeholder="Buscar por RIF, razon social, categoria o contacto..."
+                        maxlength="120"
+                    >
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-proveedor-search-scanner"
+                        title="Escanear para buscar proveedor"
+                        aria-label="Escanear para buscar proveedor"
+                        aria-hidden="true"
+                        disabled
+                    >
+                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </details>
+
+        <details class="ventas-control-disclosure inventory-control-disclosure proveedores-summary-disclosure">
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-inline-kpis" aria-label="Resumen de proveedores">
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Proveedores registrados</span>
+                        <strong class="products-inline-kpi-value js-proveedor-kpi-total-proveedores">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Productos vinculados</span>
+                        <strong class="products-inline-kpi-value js-proveedor-kpi-total-productos">0</strong>
+                    </article>
+                </div>
+            </div>
+        </details>
 
         <div class="products-mobile-cards js-proveedor-mobile-cards"></div>
 
@@ -74,12 +131,12 @@
             </div>
         </div>
 
-        <div class="products-pagination js-proveedor-pagination mt-3"></div>
+        <div class="master-pagination products-pagination js-proveedor-pagination mt-3"></div>
     </article>
 </section>
 
 <div class="modal fade" id="proveedorModal" tabindex="-1" aria-labelledby="proveedorModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-proveedor-modal-title" id="proveedorModalLabel">Nuevo proveedor</h2>
@@ -169,8 +226,47 @@
     </div>
 </div>
 
+<div class="modal fade" id="proveedorScannerModal" tabindex="-1" aria-labelledby="proveedorScannerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="proveedorScannerModalLabel">Escanear codigo para buscar proveedor</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="product-scanner-video-wrap">
+                    <video class="js-proveedor-scanner-video" playsinline muted></video>
+                </div>
+                <div class="row g-2 mt-2">
+                    <div class="col-12 col-md-7">
+                        <label for="proveedor_scanner_camera" class="form-label mb-1">Camara</label>
+                        <select id="proveedor_scanner_camera" class="form-select js-proveedor-scanner-camera"></select>
+                    </div>
+                    <div class="col-6 col-md-2 d-grid">
+                        <button type="button" class="btn page-btn-soft btn-icon-only js-proveedor-scanner-start" title="Iniciar escaneo" aria-label="Iniciar escaneo">
+                            <i class="bi bi-play-fill" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div class="col-6 col-md-2 d-grid">
+                        <button type="button" class="btn page-btn-soft btn-icon-only js-proveedor-scanner-stop" title="Detener escaneo" aria-label="Detener escaneo">
+                            <i class="bi bi-stop-fill" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <label for="proveedor_scanner_file" class="form-label">Escanear desde imagen</label>
+                    <input type="file" id="proveedor_scanner_file" class="form-control js-proveedor-scanner-file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" capture="environment">
+                </div>
+                <p class="product-scanner-status js-proveedor-scanner-status mb-0 mt-3">
+                    Apunta la camara al codigo o QR del proveedor para buscarlo rapidamente.
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="proveedorProductosModal" tabindex="-1" aria-labelledby="proveedorProductosModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-lg-down">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-lg-down">
         <div class="modal-content">
             <div class="modal-header">
                 <div>
@@ -180,8 +276,6 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <div class="proveedor-products-summary js-proveedor-products-summary"></div>
-
                 <div class="proveedor-products-mobile js-proveedor-products-mobile"></div>
 
                 <div class="proveedor-products-table-wrap">

@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 <section class="page-hero">
@@ -14,42 +14,138 @@
 <section
     id="productos-app"
     class="products-layout"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-list-url="{{ route('productos.list') }}"
     data-options-url="{{ route('productos.options') }}"
     data-show-url-template="{{ route('productos.show', ['producto' => '__id__']) }}"
     data-store-url="{{ route('productos.store') }}"
     data-update-url-template="{{ route('productos.update', ['producto' => '__id__']) }}"
     data-delete-url-template="{{ route('productos.destroy', ['producto' => '__id__']) }}"
+    data-deactivate-url-template="{{ route('productos.deactivate', ['producto' => '__id__']) }}"
+    data-label-products-url="{{ route('inventario.etiquetas.products') }}"
+    data-label-print-url="{{ route('inventario.etiquetas.print') }}"
+    data-label-status-url="{{ route('inventario.etiquetas.status') }}"
     data-default-image-url="{{ asset('assets/images/products/default.svg') }}"
     data-app-base-url="{{ rtrim(url('/'), '/') }}"
 >
     <article class="products-card">
         <div class="products-toolbar">
             <div class="products-toolbar-main">
-                <input
-                    type="search"
-                    class="form-control products-search js-products-search"
-                    placeholder="Buscar por SKU, nombre o categoria..."
-                    maxlength="120"
-                >
-                <button
-                    type="button"
-                    class="btn products-refresh-btn js-products-refresh"
-                    title="Actualizar productos"
-                    aria-label="Actualizar productos"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
-                <button
-                    type="button"
-                    class="btn page-btn-primary btn-icon-only js-products-create"
-                    title="Nuevo producto"
-                    aria-label="Nuevo producto"
-                >
-                    <i class="bi bi-plus-circle" aria-hidden="true"></i>
-                </button>
+                <div class="inventory-toolbar-copy">
+                    <span class="page-kicker mb-1">Inventario</span>
+                    <strong>Productos</strong>
+                </div>
+                <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de productos">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-products-refresh"
+                        title="Actualizar productos"
+                        aria-label="Actualizar productos"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-products-labels-open"
+                        title="Imprimir etiquetas"
+                        aria-label="Imprimir etiquetas"
+                    >
+                        <i class="bi bi-printer" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-products-fullscreen"
+                        title="Pantalla completa"
+                        aria-label="Pantalla completa"
+                        aria-pressed="false"
+                    >
+                        <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-products-select-page"
+                        title="Seleccionar visibles"
+                        aria-label="Seleccionar visibles"
+                    >
+                        <i class="bi bi-check2-square" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only js-products-clear-selection"
+                        title="Limpiar seleccion"
+                        aria-label="Limpiar seleccion"
+                        disabled
+                    >
+                        <i class="bi bi-eraser" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-danger btn-icon-only products-toolbar-bulk-delete js-products-delete-selected"
+                        title="Eliminar seleccionados"
+                        aria-label="Eliminar seleccionados"
+                        disabled
+                        data-count="0"
+                    >
+                        <i class="bi bi-trash3-fill" aria-hidden="true"></i>
+                        <span class="products-toolbar-bulk-count js-products-delete-selected-count" aria-hidden="true">0</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-primary btn-icon-only js-products-create"
+                        title="Nuevo producto"
+                        aria-label="Nuevo producto"
+                    >
+                        <i class="bi bi-plus-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
             </div>
         </div>
+
+        <details class="ventas-control-disclosure inventory-control-disclosure">
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-search-shell">
+                    <input
+                        type="search"
+                        class="form-control products-search js-products-search"
+                        placeholder="Buscar por SKU, nombre o categoria..."
+                        maxlength="120"
+                    >
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-products-search-scanner"
+                        title="Escanear para buscar producto"
+                        aria-label="Escanear para buscar producto"
+                        aria-hidden="true"
+                        disabled
+                    >
+                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        </details>
+
+        <details class="ventas-control-disclosure inventory-control-disclosure products-summary-disclosure">
+            <summary class="ventas-control-disclosure-summary">
+                <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+            </summary>
+            <div class="ventas-control-disclosure-body">
+                <div class="products-inline-kpis" aria-label="Resumen de productos">
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Items registrados</span>
+                        <strong class="products-inline-kpi-value js-products-kpi-total-items">0</strong>
+                    </article>
+                    <article class="products-inline-kpi">
+                        <span class="products-inline-kpi-label">Stock registrado</span>
+                        <strong class="products-inline-kpi-value js-products-kpi-total-stock">0,00</strong>
+                    </article>
+                </div>
+            </div>
+        </details>
 
         <div class="products-mobile-cards js-products-mobile-cards"></div>
 
@@ -58,6 +154,9 @@
                 <table class="table products-table mb-0">
                     <thead class="js-products-thead">
                         <tr>
+                            <th class="products-select-col">
+                                <input type="checkbox" class="form-check-input js-products-page-check" aria-label="Seleccionar productos visibles">
+                            </th>
                             <th>SKU</th>
                             <th>Producto</th>
                             <th>Tipo</th>
@@ -69,19 +168,19 @@
                     </thead>
                     <tbody class="js-products-tbody">
                         <tr>
-                            <td colspan="7" class="py-4 text-muted">Cargando productos...</td>
+                            <td colspan="8" class="py-4 text-muted">Cargando productos...</td>
                         </tr>
                     </tbody>
                 </table>
             </div>
         </div>
 
-        <div class="products-pagination js-products-pagination mt-3"></div>
+        <div class="master-pagination products-pagination js-products-pagination mt-3"></div>
     </article>
 </section>
 
 <div class="modal fade" id="productoModal" tabindex="-1" aria-labelledby="productoModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-producto-modal-title" id="productoModalLabel">Nuevo producto</h2>
@@ -411,6 +510,175 @@
     </div>
 </div>
 
+<div class="modal fade product-label-modal-shell" id="productoEtiquetasModal" tabindex="-1" aria-labelledby="productoEtiquetasModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-fullscreen-lg-down product-label-dialog">
+        <div class="modal-content product-label-modal">
+            <div class="modal-header product-label-modal-header">
+                <div>
+                    <p class="page-kicker mb-1">Productos</p>
+                    <h2 class="modal-title fs-5" id="productoEtiquetasModalLabel">Imprimir etiquetas</h2>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body product-label-modal-body">
+                <article class="products-card product-label-card">
+                    <div class="products-toolbar product-label-card-toolbar">
+                        <div class="products-toolbar-main">
+                            <div class="inventory-toolbar-copy">
+                                <span class="page-kicker mb-1">Inventario</span>
+                                <strong>Etiquetas</strong>
+                            </div>
+                            <div class="ventas-toolbar-action-cluster products-toolbar-actions product-label-toolbar-actions" role="group" aria-label="Acciones de impresion de etiquetas">
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft btn-icon-only product-label-action-refresh js-product-label-refresh"
+                                    title="Actualizar listado"
+                                    aria-label="Actualizar listado"
+                                >
+                                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft btn-icon-only product-label-action-fullscreen js-product-label-fullscreen"
+                                    title="Pantalla completa"
+                                    aria-label="Pantalla completa"
+                                    aria-pressed="false"
+                                >
+                                    <i class="bi bi-arrows-fullscreen" aria-hidden="true"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft btn-icon-only product-label-action-select js-product-label-select-page"
+                                    title="Seleccionar visibles"
+                                    aria-label="Seleccionar visibles"
+                                >
+                                    <i class="bi bi-check2-square" aria-hidden="true"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft btn-icon-only product-label-action-select-all js-product-label-select-all"
+                                    title="Seleccionar todos los resultados"
+                                    aria-label="Seleccionar todos los resultados"
+                                >
+                                    <i class="bi bi-ui-checks-grid" aria-hidden="true"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft btn-icon-only product-label-action-clear js-product-label-clear"
+                                    title="Limpiar seleccion"
+                                    aria-label="Limpiar seleccion"
+                                >
+                                    <i class="bi bi-eraser" aria-hidden="true"></i>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn page-btn-primary btn-icon-only product-label-action-print js-product-label-print"
+                                    title="Imprimir seleccionados"
+                                    aria-label="Imprimir seleccionados"
+                                >
+                                    <i class="bi bi-printer-fill" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <details class="ventas-control-disclosure inventory-control-disclosure product-label-disclosure">
+                        <summary class="ventas-control-disclosure-summary">
+                            <span><i class="bi bi-search" aria-hidden="true"></i> Busqueda</span>
+                            <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+                        </summary>
+                        <div class="ventas-control-disclosure-body">
+                            <div class="products-search-shell product-label-search-shell">
+                                <input
+                                    type="search"
+                                    class="form-control products-search js-product-label-search"
+                                    placeholder="Buscar producto por SKU o nombre..."
+                                    maxlength="120"
+                                >
+                                <button
+                                    type="button"
+                                    class="btn page-btn-soft btn-icon-only products-search-scan-btn js-product-label-search-scanner"
+                                    title="Escanear para buscar etiqueta"
+                                    aria-label="Escanear para buscar etiqueta"
+                                    aria-hidden="true"
+                                    disabled
+                                >
+                                    <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="ventas-control-disclosure inventory-control-disclosure product-label-disclosure product-label-summary-disclosure">
+                        <summary class="ventas-control-disclosure-summary">
+                            <span><i class="bi bi-clipboard-data" aria-hidden="true"></i> Resumen</span>
+                            <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+                        </summary>
+                        <div class="ventas-control-disclosure-body product-label-summary-body">
+                            <div class="product-label-status js-product-label-status">
+                                Verificando disponibilidad de impresion...
+                            </div>
+
+                            <div class="products-inline-kpis product-label-summary" aria-label="Resumen de impresion de etiquetas">
+                                <article class="products-inline-kpi">
+                                    <span class="products-inline-kpi-label">Salida</span>
+                                    <strong class="products-inline-kpi-value js-product-label-format">Plantilla actual</strong>
+                                </article>
+                                <article class="products-inline-kpi">
+                                    <span class="products-inline-kpi-label">Seleccionados</span>
+                                    <strong class="products-inline-kpi-value js-product-label-selected-count">0</strong>
+                                </article>
+                                <article class="products-inline-kpi">
+                                    <span class="products-inline-kpi-label">Etiquetas</span>
+                                    <strong class="products-inline-kpi-value js-product-label-selected-qty">0</strong>
+                                </article>
+                                <article class="products-inline-kpi">
+                                    <span class="products-inline-kpi-label">Resultados</span>
+                                    <strong class="products-inline-kpi-value js-product-label-results-count">0</strong>
+                                </article>
+                            </div>
+                        </div>
+                    </details>
+
+                    <div class="product-label-list-shell">
+                        <div class="products-mobile-cards product-label-mobile js-product-label-mobile"></div>
+
+                        <div class="product-label-table-wrap products-table-wrap">
+                            <div class="table-responsive">
+                                <table class="table products-table mb-0 product-label-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="product-label-check-col">
+                                                <input type="checkbox" class="form-check-input js-product-label-page-check" aria-label="Seleccionar resultados visibles">
+                                            </th>
+                                            <th>Producto</th>
+                                            <th>Precio</th>
+                                            <th>Equiv. Bs</th>
+                                            <th class="text-center">Etiquetas</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="js-product-label-tbody">
+                                        <tr>
+                                            <td colspan="5" class="py-4 text-muted">Cargando productos...</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="master-pagination product-label-pagination js-product-label-pagination mt-3"></div>
+                </article>
+            </div>
+            <div class="modal-footer product-label-modal-footer">
+                <button type="button" class="btn page-btn-soft btn-icon-only" data-bs-dismiss="modal" title="Cerrar" aria-label="Cerrar">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="productoScannerModal" tabindex="-1" aria-labelledby="productoScannerModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down">
         <div class="modal-content">
@@ -480,8 +748,70 @@
                         <div class="product-view-description js-product-view-description">
                             Sin descripcion registrada.
                         </div>
+                        <div class="product-view-providers mt-3">
+                            <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                                <h3 class="product-view-description-title mb-0">Proveedores</h3>
+                                <span class="products-mobile-chip js-product-view-providers-count">0</span>
+                            </div>
+                            <div class="product-view-providers-list js-product-view-providers-list">
+                                <div class="products-inline-empty mb-0">Sin proveedores asociados.</div>
+                            </div>
+                        </div>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="productoWhatsappModal" tabindex="-1" aria-labelledby="productoWhatsappModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-md modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="productoWhatsappModalLabel">Contactar proveedor</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="product-whatsapp-head">
+                    <p class="product-whatsapp-kicker mb-1">Proveedor seleccionado</p>
+                    <strong class="js-product-whatsapp-provider-name">Proveedor</strong>
+                    <p class="mb-0 js-product-whatsapp-provider-meta">Sin telefono registrado.</p>
+                </div>
+
+                <div class="product-whatsapp-mode-switch" role="group" aria-label="Tipo de mensaje">
+                    <button type="button" class="btn page-btn-soft btn-icon-only is-active js-product-whatsapp-mode" data-mode="request" title="Solicitar stock" aria-label="Solicitar stock">
+                        <i class="bi bi-box-seam" aria-hidden="true"></i>
+                    </button>
+                    <button type="button" class="btn page-btn-soft btn-icon-only js-product-whatsapp-mode" data-mode="custom" title="Escribir mensaje libre" aria-label="Escribir mensaje libre">
+                        <i class="bi bi-chat-dots" aria-hidden="true"></i>
+                    </button>
+                </div>
+
+                <div class="js-product-whatsapp-pane" data-pane="request">
+                    <div class="row g-3">
+                        <div class="col-12 col-md-5">
+                            <label for="product_whatsapp_qty" class="form-label">Cantidad solicitada</label>
+                            <input type="number" min="0.0001" step="0.0001" id="product_whatsapp_qty" class="form-control js-product-whatsapp-qty" placeholder="0.0001">
+                        </div>
+                        <div class="col-12 col-md-7">
+                            <label for="product_whatsapp_note" class="form-label">Nota adicional</label>
+                            <input type="text" id="product_whatsapp_note" class="form-control js-product-whatsapp-note" maxlength="200" placeholder="Opcional">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="js-product-whatsapp-pane d-none" data-pane="custom">
+                    <label for="product_whatsapp_custom" class="form-label">Mensaje personalizado</label>
+                    <textarea id="product_whatsapp_custom" class="form-control js-product-whatsapp-custom" rows="5" maxlength="1200" placeholder="Escribe el mensaje que quieres enviar al proveedor."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn page-btn-soft btn-icon-only" data-bs-dismiss="modal" title="Cerrar" aria-label="Cerrar">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn page-btn-primary btn-icon-only js-product-whatsapp-send" title="Enviar por WhatsApp" aria-label="Enviar por WhatsApp">
+                    <i class="bi bi-whatsapp" aria-hidden="true"></i>
+                </button>
             </div>
         </div>
     </div>

@@ -1,8 +1,22 @@
 ﻿import { playScannerSound } from './scanner-sound';
 
-const root = document.getElementById('stock-app');
+import {
+    configureMoneyInput,
+    configureQuantityInput,
+    formatFixedNumber,
+    formatMoneyNumber,
+    formatQuantityNumber,
+} from './inventory-number-format';
 
-if (root) {
+const initStockModule = (scope = document) => {
+    const root = scope.querySelector('#stock-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'stock-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const urls = {
         list: String(root.dataset.listUrl || ''),
@@ -14,11 +28,17 @@ if (root) {
 
     const ui = {
         search: root.querySelector('.js-stock-search'),
+        searchScanner: root.querySelector('.js-stock-search-scanner'),
         refresh: root.querySelector('.js-stock-refresh'),
+        fullscreen: root.querySelector('.js-stock-fullscreen'),
         create: root.querySelector('.js-stock-create'),
         tbody: root.querySelector('.js-stock-tbody'),
         mobileCards: root.querySelector('.js-stock-mobile-cards'),
         pagination: root.querySelector('.js-stock-pagination'),
+        totalRegistros: root.querySelector('.js-stock-kpi-total-registros'),
+        totalCantidad: root.querySelector('.js-stock-kpi-total-cantidad'),
+        totalValor: root.querySelector('.js-stock-kpi-total-valor'),
+        bajoMinimo: root.querySelector('.js-stock-kpi-bajo-minimo'),
     };
 
     const modalEl = document.getElementById('stockModal');
@@ -63,6 +83,7 @@ if (root) {
         stream: null,
         detector: null,
         timer: null,
+        target: 'producto',
     };
 
     const state = {
@@ -70,6 +91,7 @@ if (root) {
         search: '',
         requestToken: 0,
         searchTimeout: null,
+        fullscreen: false,
         rows: new Map(),
         options: {
             almacenes: [],
@@ -80,6 +102,7 @@ if (root) {
         mode: 'create',
         pickerOpen: false,
     };
+    const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
     const alerts = () => window.BISAlerts || null;
     const notify = (type, message) => {
@@ -90,21 +113,38 @@ if (root) {
         }
     };
 
-    const confirmAction = async (title, text) => {
+    const confirmWithKeyword = async ({
+        title,
+        text,
+        keyword = 'CONFIRMAR',
+        confirmButtonText = 'Eliminar',
+    }) => {
         const alertApi = alerts();
         if (!alertApi?.confirm) {
             return false;
         }
+
         const result = await alertApi.confirm({
             icon: 'warning',
             title,
             text,
+            input: 'text',
+            inputLabel: `Escribe ${keyword} para continuar`,
+            inputPlaceholder: keyword,
             showCancelButton: true,
-            confirmButtonText: 'Si, continuar',
+            confirmButtonText,
             cancelButtonText: 'Cancelar',
-            confirmButtonColor: '#111827',
-            cancelButtonColor: '#6b7280',
+            confirmButtonColor: '#b91c1c',
+            cancelButtonColor: '#64748b',
+            preConfirm: (value) => {
+                if (String(value || '').trim() !== keyword) {
+                    alertApi.showValidationMessage?.(`Debes escribir ${keyword} exactamente para continuar.`);
+                    return false;
+                }
+                return true;
+            },
         });
+
         return Boolean(result?.isConfirmed);
     };
 
@@ -115,20 +155,69 @@ if (root) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
+    const n = (value, decimals = 0) => Number(value || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+
+    const syncFullscreenButton = () => {
+        if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = ui.fullscreen.querySelector('i');
+        ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+        ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const syncLocalFullscreen = () => {
+        document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+        document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+        root.classList.toggle('is-view-fullscreen', state.fullscreen);
+    };
+
+    const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+        state.fullscreen = Boolean(active);
+        syncFullscreenButton();
+        if (applyLocal) {
+            syncLocalFullscreen();
+        }
+    };
+
+    const requestParentFullscreenState = (active) => {
+        if (!isEmbedded) return false;
+        try {
+            window.parent.postMessage({
+                type: frameShellFullscreenMessageType,
+                active: Boolean(active),
+            }, window.location.origin);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+    const syncStockSummary = (summary = {}) => {
+        if (ui.totalRegistros instanceof HTMLElement) {
+            ui.totalRegistros.textContent = n(summary?.total_registros || 0, 0);
+        }
+        if (ui.totalCantidad instanceof HTMLElement) {
+            ui.totalCantidad.textContent = String(summary?.stock_total_label || formatFixedNumber(summary?.stock_total || 0, 3, true));
+        }
+        if (ui.totalValor instanceof HTMLElement) {
+            ui.totalValor.textContent = `VES ${String(summary?.valor_total_ves_label || n(summary?.valor_total_ves || 0, 2))}`;
+        }
+        if (ui.bajoMinimo instanceof HTMLElement) {
+            ui.bajoMinimo.textContent = n(summary?.bajo_minimo || 0, 0);
+        }
+    };
+
     const toNumber = (value, fallback = 0) => {
         const parsed = Number.parseFloat(String(value ?? '').replace(',', '.'));
         return Number.isFinite(parsed) ? parsed : fallback;
-    };
-
-    const formatDecimal = (value, decimals = 4, locale = false) => {
-        const safe = Number.isFinite(Number(value)) ? Number(value) : 0;
-        if (!locale) {
-            return safe.toFixed(decimals);
-        }
-        return safe.toLocaleString('es-VE', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-        });
     };
 
     const normalizeCurrency = (value) => {
@@ -147,6 +236,21 @@ if (root) {
         if (form.totalUnit instanceof HTMLElement) {
             form.totalUnit.textContent = unit;
         }
+    };
+
+    const currentProduct = () => state.productsById.get(Number(state.selectedProductId || 0)) || null;
+
+    const syncQuantityField = (product = null, defaultValue = null) => {
+        configureQuantityInput(form.cantidad, product?.unidad || currentProduct()?.unidad || 'UND', {
+            min: '0',
+            defaultValue,
+            fallbackIntegerPlaceholder: '0',
+        });
+    };
+
+    const syncMoneyFields = ({ cost = null, total = null } = {}) => {
+        configureMoneyInput(form.costo, { min: '0', defaultValue: cost });
+        configureMoneyInput(form.total, { min: '0', defaultValue: total });
     };
 
     const normalizeCode = (value) => String(value ?? '')
@@ -321,6 +425,7 @@ if (root) {
             const rows = Array.isArray(payload.rows) ? payload.rows : [];
             state.rows = new Map(rows.map((row) => [composeRowKey(row.almacen_id, row.producto_id), row]));
 
+            syncStockSummary(payload.summary || {});
             renderTable(rows);
             renderCards(rows);
             if (ui.pagination instanceof HTMLElement) {
@@ -336,6 +441,7 @@ if (root) {
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = '';
             }
+            syncStockSummary({});
         }
     };
 
@@ -387,7 +493,7 @@ if (root) {
         if (!(form.total instanceof HTMLInputElement)) return;
         const qty = Math.max(0, toNumber(form.cantidad?.value, 0));
         const cost = Math.max(0, toNumber(form.costo?.value, 0));
-        form.total.value = formatDecimal(qty * cost, 4);
+        form.total.value = formatMoneyNumber(qty * cost, false);
     };
 
     const renderAlmacenOptions = (selectedId = 0) => {
@@ -468,6 +574,7 @@ if (root) {
             form.productoSelected.textContent = 'Sin producto seleccionado.';
         }
         setCurrencyUnits('VES');
+        syncQuantityField(null, 0);
     };
 
     const selectProduct = (product, options = {}) => {
@@ -489,10 +596,12 @@ if (root) {
             form.productoSelected.textContent = selectedProductText(selected);
         }
         setCurrencyUnits(selected.moneda);
+        syncQuantityField(selected);
+        syncMoneyFields();
 
         const applyCost = options.applyCost !== false;
         if (applyCost && state.mode === 'create' && form.costo instanceof HTMLInputElement) {
-            form.costo.value = formatDecimal(toNumber(selected.costo_base, 0), 4);
+            form.costo.value = formatMoneyNumber(toNumber(selected.costo_base, 0), false);
             updateInventoryValue();
         }
     };
@@ -633,16 +742,11 @@ if (root) {
         if (form.openScanner instanceof HTMLButtonElement) {
             form.openScanner.disabled = false;
         }
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = '0.0000';
-        }
-        if (form.costo instanceof HTMLInputElement) {
-            form.costo.value = '0.0000';
-        }
         setCurrencyUnits('VES');
 
         renderAlmacenOptions(0);
         clearProductSelection();
+        syncMoneyFields({ cost: 0, total: 0 });
         closeProductResults();
         updateInventoryValue();
     };
@@ -714,12 +818,8 @@ if (root) {
             form.openScanner.disabled = true;
         }
 
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = String(row.cantidad || '0.0000');
-        }
-        if (form.costo instanceof HTMLInputElement) {
-            form.costo.value = String(row.costo_promedio || '0.0000');
-        }
+        syncQuantityField(product, row.cantidad || 0);
+        syncMoneyFields({ cost: row.costo_promedio || 0 });
         updateInventoryValue();
         modal?.show();
     };
@@ -730,8 +830,8 @@ if (root) {
             data.append('almacen_id', String(form.almacen?.value || ''));
             data.append('producto_id', String(form.productoId?.value || ''));
         }
-        data.append('cantidad', formatDecimal(Math.max(0, toNumber(form.cantidad?.value, 0)), 4));
-        data.append('costo_promedio', formatDecimal(Math.max(0, toNumber(form.costo?.value, 0)), 4));
+        data.append('cantidad', formatQuantityNumber(Math.max(0, toNumber(form.cantidad?.value, 0)), currentProduct()?.unidad || 'UND', false));
+        data.append('costo_promedio', formatMoneyNumber(Math.max(0, toNumber(form.costo?.value, 0)), false));
         return data;
     };
 
@@ -799,22 +899,29 @@ if (root) {
             return;
         }
 
-        const confirmed = await confirmAction(
-            'Eliminar stock',
-            'Esta accion eliminara el registro de stock por almacen seleccionado.'
-        );
+        const row = state.rows.get(composeRowKey(almacen, producto));
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar stock',
+            text: `Esta accion eliminara el stock de ${row?.producto_nombre || 'este producto'} en ${row?.almacen_nombre || 'este almacen'}.`,
+            confirmButtonText: 'Eliminar',
+        });
         if (!confirmed) {
             return;
         }
 
+        const body = new FormData();
+        body.append('_method', 'DELETE');
+        body.append('confirmation', 'CONFIRMAR');
+
         try {
             const response = await fetch(routeWithKeys(urls.destroy, almacen, producto), {
-                method: 'DELETE',
+                method: 'POST',
                 headers: {
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
+                body,
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload?.ok === false) {
@@ -843,7 +950,27 @@ if (root) {
         'data_matrix',
         'pdf417',
     ];
-    const isMobileScannerView = () => window.matchMedia('(max-width: 767.98px)').matches;
+    const isTouchTabletOrPhone = () => {
+        const viewportWidth = Number(window.innerWidth || document.documentElement?.clientWidth || 0);
+        const viewportHeight = Number(window.innerHeight || document.documentElement?.clientHeight || 0);
+        const shortSide = Math.min(viewportWidth || 0, viewportHeight || 0);
+        const coarsePointer = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+        const touchPoints = Number(navigator.maxTouchPoints || navigator.msMaxTouchPoints || 0);
+        return (coarsePointer || touchPoints > 0) && shortSide > 0 && shortSide <= 1024;
+    };
+    const isMobileScannerView = () => isTouchTabletOrPhone();
+    const isScannerSearchDevice = () => isTouchTabletOrPhone();
+
+    const syncSearchScannerAvailability = () => {
+        const enabled = isScannerSearchDevice();
+        root.classList.toggle('is-search-scanner-enabled', enabled);
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.disabled = !enabled;
+            ui.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+    };
+
+    const scannerTargetLabel = () => scanner.target === 'search' ? 'busqueda de stock' : 'selector de producto';
 
     const setScannerStatus = (message, mode = 'info') => {
         if (!(scanner.status instanceof HTMLElement)) return;
@@ -916,6 +1043,19 @@ if (root) {
         if (!scanned) return;
         playScannerBeep('ok');
 
+        if (scanner.target === 'search') {
+            if (ui.search instanceof HTMLInputElement) {
+                ui.search.value = scanned;
+                ui.search.dispatchEvent(new Event('input', { bubbles: true }));
+                ui.search.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            notify('success', 'Codigo detectado para la busqueda de stock.');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}`, 'success');
+            stopScanner();
+            scannerModal?.hide();
+            return;
+        }
+
         if (form.productoSearch instanceof HTMLInputElement) {
             form.productoSearch.value = scanned;
         }
@@ -925,12 +1065,12 @@ if (root) {
             selectProduct(directProduct, { applyCost: true });
             closeProductResults();
             notify('success', 'Producto localizado por codigo.');
-            setScannerStatus(`Codigo detectado: ${scanned}`, 'success');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}`, 'success');
         } else {
             const filtered = filterProducts(scanned);
             renderProductResults(filtered);
             notify('warning', 'Codigo detectado. Selecciona el producto de la lista sugerida.');
-            setScannerStatus(`Codigo detectado: ${scanned}. Selecciona el producto de la lista.`, 'success');
+            setScannerStatus(`Codigo detectado para ${scannerTargetLabel()}: ${scanned}. Selecciona el producto de la lista.`, 'success');
         }
 
         stopScanner();
@@ -1058,9 +1198,29 @@ if (root) {
             });
         }
 
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
         if (ui.create instanceof HTMLButtonElement) {
             ui.create.addEventListener('click', () => {
                 openCreateModal();
+            });
+        }
+
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.addEventListener('click', () => {
+                if (!scannerModal || ui.searchScanner?.disabled) return;
+                scanner.target = 'search';
+                setScannerStatus('Escaneo activo para busqueda de stock.');
+                scannerModal.show();
             });
         }
 
@@ -1166,6 +1326,8 @@ if (root) {
         if (form.openScanner instanceof HTMLButtonElement) {
             form.openScanner.addEventListener('click', () => {
                 if (!scannerModal || form.openScanner?.disabled) return;
+                scanner.target = 'producto';
+                setScannerStatus('Escaneo activo para selector de producto.');
                 scannerModal.show();
             });
         }
@@ -1222,6 +1384,25 @@ if (root) {
                 stopScanner();
             });
         }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!state.fullscreen) return;
+            if (isEmbedded) {
+                void requestParentFullscreenState(false);
+                return;
+            }
+            setFullscreenState(false, { applyLocal: true });
+        });
+
+        window.addEventListener('resize', syncSearchScannerAvailability);
+        window.addEventListener('orientationchange', syncSearchScannerAvailability);
     };
 
     const initTooltips = () => {
@@ -1232,6 +1413,8 @@ if (root) {
     };
 
     initTooltips();
+    syncFullscreenButton();
+    syncSearchScannerAvailability();
     bindEvents();
     loadOptions()
         .catch(() => {
@@ -1240,5 +1423,10 @@ if (root) {
         .finally(() => {
             loadList();
         });
-}
+};
+
+initStockModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initStockModule(event?.detail?.container || document);
+});
 

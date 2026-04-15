@@ -1,8 +1,20 @@
 ﻿import { playScannerSound } from './scanner-sound';
 
-const root = document.getElementById('componentes-app');
+import {
+    configureQuantityInput,
+    formatFixedNumber,
+    formatQuantityNumber,
+} from './inventory-number-format';
 
-if (root) {
+const initComponentesModule = (scope = document) => {
+    const root = scope.querySelector('#componentes-app');
+    if (!(root instanceof HTMLElement) || root.dataset.moduleReady === '1') {
+        return;
+    }
+    root.dataset.moduleReady = '1';
+    const frameShellFullscreenMessageType = 'bis:frame-shell-fullscreen';
+    const frameShellFullscreenStateType = 'bis:frame-shell-fullscreen-state';
+    const localFullscreenClass = 'componentes-local-fullscreen-open';
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const urls = {
         list: String(root.dataset.listUrl || ''),
@@ -14,15 +26,23 @@ if (root) {
 
     const ui = {
         search: root.querySelector('.js-componentes-search'),
+        searchScanner: root.querySelector('.js-componentes-search-scanner'),
         refresh: root.querySelector('.js-componentes-refresh'),
+        fullscreen: root.querySelector('.js-componentes-fullscreen'),
         create: root.querySelector('.js-componentes-create'),
         tbody: root.querySelector('.js-componentes-tbody'),
         mobileCards: root.querySelector('.js-componentes-mobile-cards'),
         pagination: root.querySelector('.js-componentes-pagination'),
+        totalCompuestos: root.querySelector('.js-componentes-kpi-compuestos'),
+        totalRelaciones: root.querySelector('.js-componentes-kpi-relaciones'),
+        totalBloqueados: root.querySelector('.js-componentes-kpi-bloqueados'),
+        totalRevisar: root.querySelector('.js-componentes-kpi-revisar'),
     };
 
     const modalEl = document.getElementById('componenteModal');
     const modal = modalEl ? new bootstrap.Modal(modalEl) : null;
+    const detailModalEl = document.getElementById('componentesDetalleModal');
+    const detailModal = detailModalEl ? new bootstrap.Modal(detailModalEl) : null;
     const scannerModalEl = document.getElementById('componenteScannerModal');
     const scannerModal = scannerModalEl ? new bootstrap.Modal(scannerModalEl) : null;
 
@@ -51,6 +71,12 @@ if (root) {
         },
     };
 
+    const detail = {
+        title: detailModalEl?.querySelector('.js-componentes-detail-title'),
+        subtitle: detailModalEl?.querySelector('.js-componentes-detail-subtitle'),
+        body: detailModalEl?.querySelector('.js-componentes-detail-body'),
+    };
+
     const scanner = {
         video: scannerModalEl?.querySelector('.js-componente-scanner-video'),
         wrap: scannerModalEl?.querySelector('.product-scanner-video-wrap'),
@@ -71,7 +97,10 @@ if (root) {
         search: '',
         requestToken: 0,
         searchTimeout: null,
+        fullscreen: false,
         rows: new Map(),
+        groups: new Map(),
+        detailParentId: 0,
         options: {
             padres: [],
             componentes: [],
@@ -80,6 +109,7 @@ if (root) {
         componentesById: new Map(),
         pickerOpen: null,
     };
+    const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
     const alerts = () => window.BISAlerts || null;
     const notify = (type, message) => {
@@ -108,8 +138,46 @@ if (root) {
         return Boolean(result?.isConfirmed);
     };
 
+    const confirmWithKeyword = async ({
+        title,
+        text,
+        keyword = 'CONFIRMAR',
+        confirmButtonText = 'Eliminar',
+    }) => {
+        const alertApi = alerts();
+        if (!alertApi?.confirm) {
+            return false;
+        }
+
+        const result = await alertApi.confirm({
+            icon: 'warning',
+            title,
+            text,
+            input: 'text',
+            inputLabel: `Escribe ${keyword} para continuar`,
+            inputPlaceholder: keyword,
+            showCancelButton: true,
+            confirmButtonText,
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#b91c1c',
+            cancelButtonColor: '#64748b',
+            preConfirm: (value) => {
+                if (String(value || '').trim() !== keyword) {
+                    alertApi.showValidationMessage?.(`Debes escribir ${keyword} exactamente para continuar.`);
+                    return false;
+                }
+                return true;
+            },
+        });
+
+        return Boolean(result?.isConfirmed);
+    };
+
     const routeWithId = (template, id) => String(template || '').replace('__id__', String(id));
-    const scannerTargetLabel = () => (scanner.target === 'padre' ? 'producto compuesto' : 'componente');
+    const scannerTargetLabel = () => {
+        if (scanner.target === 'search') return 'busqueda';
+        return scanner.target === 'padre' ? 'producto compuesto' : 'componente';
+    };
 
     const e = (value) => String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -118,26 +186,86 @@ if (root) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 
+    const n = (value, decimals = 0) => Number(value || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+
+    const syncFullscreenButton = () => {
+        if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
+
+        const icon = ui.fullscreen.querySelector('i');
+        ui.fullscreen.classList.toggle('is-active', state.fullscreen);
+        ui.fullscreen.setAttribute('aria-pressed', state.fullscreen ? 'true' : 'false');
+        ui.fullscreen.setAttribute('title', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        ui.fullscreen.setAttribute('aria-label', state.fullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+        if (icon instanceof HTMLElement) {
+            icon.className = state.fullscreen ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen';
+        }
+    };
+
+    const syncLocalFullscreen = () => {
+        document.documentElement.classList.toggle(localFullscreenClass, state.fullscreen);
+        document.body.classList.toggle(localFullscreenClass, state.fullscreen);
+        root.classList.toggle('is-view-fullscreen', state.fullscreen);
+    };
+
+    const setFullscreenState = (active, { applyLocal = !isEmbedded } = {}) => {
+        state.fullscreen = Boolean(active);
+        syncFullscreenButton();
+        if (applyLocal) {
+            syncLocalFullscreen();
+        }
+    };
+
+    const requestParentFullscreenState = (active) => {
+        if (!isEmbedded) return false;
+        try {
+            window.parent.postMessage({
+                type: frameShellFullscreenMessageType,
+                active: Boolean(active),
+            }, window.location.origin);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+    const syncComponentSummary = (summary = {}) => {
+        if (ui.totalCompuestos instanceof HTMLElement) {
+            ui.totalCompuestos.textContent = n(summary?.total_compuestos || 0, 0);
+        }
+        if (ui.totalRelaciones instanceof HTMLElement) {
+            ui.totalRelaciones.textContent = n(summary?.total_relaciones || 0, 0);
+        }
+        if (ui.totalBloqueados instanceof HTMLElement) {
+            ui.totalBloqueados.textContent = n(summary?.bloqueados_ventas || 0, 0);
+        }
+        if (ui.totalRevisar instanceof HTMLElement) {
+            ui.totalRevisar.textContent = n(summary?.total_revisar || 0, 0);
+        }
+    };
+
     const toNumber = (value, fallback = 0) => {
         const parsed = Number.parseFloat(String(value ?? '').replace(',', '.'));
         return Number.isFinite(parsed) ? parsed : fallback;
     };
 
-    const formatDecimal = (value, decimals = 4, locale = false) => {
-        const safe = Number.isFinite(Number(value)) ? Number(value) : 0;
-        if (!locale) {
-            return safe.toFixed(decimals);
-        }
-        return safe.toLocaleString('es-VE', {
-            minimumFractionDigits: decimals,
-            maximumFractionDigits: decimals,
-        });
-    };
+    const formatDecimal = (value, decimals = 2, locale = false) => formatFixedNumber(value, decimals, locale);
 
     const normalizeCode = (value) => String(value ?? '')
         .trim()
         .toLowerCase()
         .replace(/\s+/g, '');
+
+    const currentComponent = () => state.componentesById.get(Number(form.itemId?.value || 0)) || null;
+
+    const syncCantidadField = (component = null, defaultValue = null) => {
+        configureQuantityInput(form.cantidad, component?.unidad || currentComponent()?.unidad || 'UND', {
+            min: '0',
+            defaultValue,
+        });
+    };
 
     const productCodes = (product) => {
         if (!(product && typeof product === 'object')) {
@@ -202,90 +330,124 @@ if (root) {
 
     const setTableLoading = () => {
         if (ui.tbody instanceof HTMLElement) {
-            ui.tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-muted">Cargando componentes...</td></tr>';
+            ui.tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-muted">Cargando componentes...</td></tr>';
         }
         if (ui.mobileCards instanceof HTMLElement) {
             ui.mobileCards.innerHTML = '<div class="products-mobile-empty">Cargando componentes...</div>';
         }
     };
 
-    const renderCards = (rows) => {
+    const groupStatusClass = (group) => (group?.vigente ? 'is-success' : 'is-neutral');
+    const groupSalesLabel = (group) => (
+        Number(group?.ventas_total || 0) > 0
+            ? `${e(group.ventas_total_label || group.ventas_total)} venta(s)`
+            : 'Sin ventas'
+    );
+
+    const renderCards = (groups) => {
         if (!(ui.mobileCards instanceof HTMLElement)) return;
 
-        if (!rows.length) {
+        if (!groups.length) {
             ui.mobileCards.innerHTML = '<div class="products-mobile-empty">No hay componentes registrados.</div>';
             return;
         }
 
-        ui.mobileCards.innerHTML = rows.map((row) => `
+        ui.mobileCards.innerHTML = groups.map((group) => `
             <article class="products-mobile-card components-mobile-card">
                 <div class="products-mobile-card-head">
-                    <span class="table-status ${row.vigente ? 'is-success' : 'is-neutral'}">${e(row.estado)}</span>
-                    <span class="products-mobile-meta"><i class="bi bi-calendar-check" aria-hidden="true"></i>${e(row.creado_el || '')}</span>
+                    <span class="table-status ${groupStatusClass(group)}">${e(group.estado)}</span>
+                    <span class="products-mobile-meta"><i class="bi bi-diagram-3" aria-hidden="true"></i>${e(group.componentes_total)} componente(s)</span>
                 </div>
-                <div class="components-mobile-block">
-                    <p class="components-mobile-label mb-1">Producto compuesto</p>
-                    <p class="products-mobile-title mb-1">${e(row.padre_nombre)}</p>
-                    <p class="products-mobile-meta mb-2"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.padre_sku)}</p>
-                </div>
-                <div class="components-mobile-block">
-                    <p class="components-mobile-label mb-1">Componente</p>
-                    <p class="products-mobile-title mb-1">${e(row.componente_nombre)}</p>
-                    <p class="products-mobile-meta mb-2"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.componente_sku)}</p>
-                </div>
+                <p class="products-mobile-title mb-1">${e(group.padre_nombre)}</p>
+                <p class="products-mobile-meta mb-2"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(group.padre_sku)}</p>
                 <div class="products-mobile-foot">
-                    <span class="products-mobile-chip"><i class="bi bi-123" aria-hidden="true"></i>Cant.: ${e(row.cantidad_label)}</span>
-                    <span class="products-mobile-chip"><i class="bi bi-percent" aria-hidden="true"></i>Merma: ${e(row.merma_pct_label)}</span>
-                    <span class="products-mobile-chip"><i class="bi bi-calculator" aria-hidden="true"></i>Consumo: ${e(row.consumo_real_label)}</span>
+                    <span class="products-mobile-chip"><i class="bi bi-boxes" aria-hidden="true"></i>${e(group.componentes_total)} items</span>
+                    <span class="products-mobile-chip ${group.bloqueado_por_ventas ? 'is-stock-low' : ''}"><i class="bi bi-receipt" aria-hidden="true"></i>${groupSalesLabel(group)}</span>
                 </div>
                 <div class="master-mobile-card-actions">
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-componente-edit" data-id="${row.id}" title="Editar componente" aria-label="Editar componente">
-                        <i class="bi bi-pencil-square" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-componente-delete" data-id="${row.id}" title="Eliminar componente" aria-label="Eliminar componente">
-                        <i class="bi bi-trash3" aria-hidden="true"></i>
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-componente-view-components" data-parent-id="${group.producto_padre_id}" title="Ver componentes" aria-label="Ver componentes">
+                        <i class="bi bi-list-ul" aria-hidden="true"></i>
                     </button>
                 </div>
             </article>
         `).join('');
     };
 
-    const renderTable = (rows) => {
+    const renderTable = (groups) => {
         if (!(ui.tbody instanceof HTMLElement)) return;
 
-        if (!rows.length) {
-            ui.tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-muted">No hay componentes registrados.</td></tr>';
+        if (!groups.length) {
+            ui.tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-muted">No hay componentes registrados.</td></tr>';
             return;
         }
 
-        ui.tbody.innerHTML = rows.map((row) => `
+        ui.tbody.innerHTML = groups.map((group) => `
             <tr>
                 <td>
                     <div class="components-table-product">
-                        <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.padre_sku)}</span>
-                        <span class="components-table-title">${e(row.padre_nombre)}</span>
+                        <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(group.padre_sku)}</span>
+                        <span class="components-table-title">${e(group.padre_nombre)}</span>
                     </div>
                 </td>
-                <td>
-                    <div class="components-table-product">
-                        <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.componente_sku)}</span>
-                        <span class="components-table-title">${e(row.componente_nombre)}</span>
-                    </div>
-                </td>
-                <td><span class="components-value-chip">${e(row.cantidad_label)}</span></td>
-                <td><span class="components-value-chip">${e(row.merma_pct_label)}</span></td>
-                <td><span class="components-value-chip is-highlight">${e(row.consumo_real_label)}</span></td>
-                <td><span class="table-status ${row.vigente ? 'is-success' : 'is-neutral'}">${e(row.estado)}</span></td>
+                <td><span class="components-value-chip is-highlight">${e(group.componentes_total)} componente(s)</span></td>
+                <td><span class="components-value-chip ${group.bloqueado_por_ventas ? 'is-warning' : ''}">${groupSalesLabel(group)}</span></td>
+                <td><span class="table-status ${groupStatusClass(group)}">${e(group.estado)}</span></td>
                 <td class="text-end master-actions-col">
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-componente-edit" data-id="${row.id}" title="Editar componente" aria-label="Editar componente">
-                        <i class="bi bi-pencil-square" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-componente-delete" data-id="${row.id}" title="Eliminar componente" aria-label="Eliminar componente">
-                        <i class="bi bi-trash3" aria-hidden="true"></i>
+                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-componente-view-components" data-parent-id="${group.producto_padre_id}" title="Ver componentes" aria-label="Ver componentes">
+                        <i class="bi bi-list-ul" aria-hidden="true"></i>
                     </button>
                 </td>
             </tr>
         `).join('');
+    };
+
+    const detailComponentMarkup = (row, group) => `
+        <article class="components-detail-item">
+            <div class="components-detail-main">
+                <div class="components-table-product">
+                    <span class="master-code-chip"><i class="bi bi-upc-scan" aria-hidden="true"></i>${e(row.componente_sku)}</span>
+                    <span class="components-table-title">${e(row.componente_nombre)}</span>
+                </div>
+                <span class="table-status ${row.vigente ? 'is-success' : 'is-neutral'}">${e(row.estado)}</span>
+            </div>
+            <div class="components-detail-metrics">
+                <span class="components-value-chip"><i class="bi bi-123" aria-hidden="true"></i>${e(row.cantidad_label)}</span>
+                <span class="components-value-chip"><i class="bi bi-percent" aria-hidden="true"></i>${e(row.merma_pct_label)}</span>
+                <span class="components-value-chip is-highlight"><i class="bi bi-calculator" aria-hidden="true"></i>${e(row.consumo_real_label)}</span>
+            </div>
+            <div class="master-mobile-card-actions components-detail-actions">
+                <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-componente-edit" data-id="${row.id}" title="Editar componente" aria-label="Editar componente">
+                    <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-componente-delete" data-id="${row.id}" ${group?.bloqueado_por_ventas ? 'data-sales-locked="1"' : ''} title="Eliminar componente" aria-label="Eliminar componente">
+                    <i class="bi bi-trash3" aria-hidden="true"></i>
+                </button>
+            </div>
+        </article>
+    `;
+
+    const renderDetailModal = (parentId) => {
+        const group = state.groups.get(Number(parentId || 0));
+        if (!group || !(detail.body instanceof HTMLElement)) {
+            return;
+        }
+
+        state.detailParentId = Number(group.producto_padre_id || group.id || 0);
+        if (detail.title instanceof HTMLElement) {
+            detail.title.textContent = `${group.padre_sku || '-'} | ${group.padre_nombre || '-'}`;
+        }
+        if (detail.subtitle instanceof HTMLElement) {
+            const salesText = group.bloqueado_por_ventas
+                ? `Bloqueado para eliminar: ${group.ventas_total_label || group.ventas_total} venta(s) registrada(s).`
+                : 'Sin ventas registradas para este producto compuesto.';
+            detail.subtitle.textContent = `${group.componentes_total || 0} componente(s). ${salesText}`;
+        }
+
+        const components = Array.isArray(group.componentes) ? group.componentes : [];
+        detail.body.innerHTML = components.length
+            ? components.map((row) => detailComponentMarkup(row, group)).join('')
+            : '<div class="products-mobile-empty">Este producto compuesto no tiene componentes registrados.</div>';
+        detailModal?.show();
     };
 
     const loadList = async () => {
@@ -315,17 +477,22 @@ if (root) {
                 return;
             }
 
-            const rows = Array.isArray(payload.rows) ? payload.rows : [];
-            state.rows = new Map(rows.map((row) => [Number(row.id), row]));
-            renderTable(rows);
-            renderCards(rows);
+            const groups = Array.isArray(payload.rows) ? payload.rows : [];
+            const componentRows = groups.flatMap((group) => (
+                Array.isArray(group.componentes) ? group.componentes : []
+            ));
+            state.groups = new Map(groups.map((group) => [Number(group.producto_padre_id || group.id || 0), group]));
+            state.rows = new Map(componentRows.map((row) => [Number(row.id), row]));
+            renderTable(groups);
+            renderCards(groups);
+            syncComponentSummary(payload.summary || {});
 
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = paginationMarkup(payload.pagination);
             }
         } catch {
             if (ui.tbody instanceof HTMLElement) {
-                ui.tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-danger">Error cargando componentes.</td></tr>';
+                ui.tbody.innerHTML = '<tr><td colspan="5" class="py-4 text-danger">Error cargando componentes.</td></tr>';
             }
             if (ui.mobileCards instanceof HTMLElement) {
                 ui.mobileCards.innerHTML = '<div class="products-mobile-empty text-danger">Error cargando componentes.</div>';
@@ -333,6 +500,7 @@ if (root) {
             if (ui.pagination instanceof HTMLElement) {
                 ui.pagination.innerHTML = '';
             }
+            syncComponentSummary({});
         }
     };
 
@@ -390,7 +558,7 @@ if (root) {
         const cantidad = toNumber(form.cantidad?.value, 0);
         const merma = Math.max(0, Math.min(100, toNumber(form.merma?.value, 0)));
         const consumo = cantidad > 0 ? cantidad * (1 + (merma / 100)) : 0;
-        form.consumo.value = formatDecimal(consumo, 4);
+        form.consumo.value = formatQuantityNumber(consumo, currentComponent()?.unidad || 'UND', false);
     };
 
     const closeResultList = (target) => {
@@ -426,6 +594,7 @@ if (root) {
         if (form.itemSelected instanceof HTMLElement) {
             form.itemSelected.textContent = 'Sin componente seleccionado.';
         }
+        syncCantidadField(null, 1);
     };
 
     const selectPadre = (product) => {
@@ -470,6 +639,8 @@ if (root) {
         if (form.itemSelected instanceof HTMLElement) {
             form.itemSelected.textContent = detailOf(product, 'componente');
         }
+        syncCantidadField(product);
+        updateConsumo();
     };
 
     const optionMarkup = (row, target = 'componente') => {
@@ -601,9 +772,6 @@ if (root) {
         if (form.title instanceof HTMLElement) {
             form.title.textContent = 'Nuevo componente';
         }
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = '1.0000';
-        }
         if (form.merma instanceof HTMLInputElement) {
             form.merma.value = '0.00';
         }
@@ -618,6 +786,7 @@ if (root) {
         clearItemSelection();
         closeResultList('padre');
         closeResultList('componente');
+        syncCantidadField(null, 1);
         updateConsumo();
     };
 
@@ -677,12 +846,10 @@ if (root) {
         closeResultList('padre');
         closeResultList('componente');
 
-        if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.value = String(row.cantidad || '1.0000');
-        }
         if (form.merma instanceof HTMLInputElement) {
             form.merma.value = String(row.merma_pct || '0.00');
         }
+        syncCantidadField(componente, row.cantidad || 1);
 
         updateConsumo();
         modal?.show();
@@ -692,7 +859,7 @@ if (root) {
         const data = new FormData();
         data.append('producto_padre_id', String(form.padreId?.value || ''));
         data.append('producto_componente_id', String(form.itemId?.value || ''));
-        data.append('cantidad', formatDecimal(toNumber(form.cantidad?.value, 0), 4));
+        data.append('cantidad', formatQuantityNumber(toNumber(form.cantidad?.value, 0), currentComponent()?.unidad || 'UND', false));
         data.append('merma_pct', formatDecimal(toNumber(form.merma?.value, 0), 2));
         return data;
     };
@@ -754,22 +921,36 @@ if (root) {
         const componentId = Number(id || 0);
         if (componentId <= 0) return;
 
-        const confirmed = await confirmAction(
-            'Eliminar componente',
-            'Esta accion eliminara la relacion del componente con el producto compuesto.'
-        );
+        const row = state.rows.get(componentId);
+        const group = row ? state.groups.get(Number(row.producto_padre_id || 0)) : null;
+        if (group?.bloqueado_por_ventas) {
+            notify('error', `No se puede eliminar: ${group.padre_sku || ''} ${group.padre_nombre || ''} ya fue registrado en ventas.`);
+            return;
+        }
+
+        const confirmed = await confirmWithKeyword({
+            title: 'Eliminar componente',
+            text: 'Esta accion eliminara la relacion del componente con el producto compuesto. Escribe CONFIRMAR para continuar.',
+            keyword: 'CONFIRMAR',
+            confirmButtonText: 'Eliminar',
+        });
         if (!confirmed) {
             return;
         }
 
         try {
+            const body = new FormData();
+            body.append('_method', 'DELETE');
+            body.append('confirmation', 'CONFIRMAR');
+
             const response = await fetch(routeWithId(urls.destroy, componentId), {
-                method: 'DELETE',
+                method: 'POST',
                 headers: {
                     Accept: 'application/json',
                     'X-CSRF-TOKEN': csrfToken,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
+                body,
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload?.ok === false) {
@@ -779,6 +960,14 @@ if (root) {
 
             notify('success', payload?.message || 'Componente eliminado.');
             await loadList();
+            if (state.detailParentId > 0) {
+                if (state.groups.has(state.detailParentId)) {
+                    renderDetailModal(state.detailParentId);
+                } else {
+                    detailModal?.hide();
+                    state.detailParentId = 0;
+                }
+            }
         } catch {
             notify('error', 'Error de conexion al eliminar el componente.');
         }
@@ -798,7 +987,25 @@ if (root) {
         'data_matrix',
         'pdf417',
     ];
-    const isMobileScannerView = () => window.matchMedia('(max-width: 767.98px)').matches;
+    const isTouchTabletOrPhone = () => {
+        const viewportWidth = Number(window.innerWidth || document.documentElement?.clientWidth || 0);
+        const viewportHeight = Number(window.innerHeight || document.documentElement?.clientHeight || 0);
+        const shortSide = Math.min(viewportWidth || 0, viewportHeight || 0);
+        const coarsePointer = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+        const touchPoints = Number(navigator.maxTouchPoints || navigator.msMaxTouchPoints || 0);
+        return (coarsePointer || touchPoints > 0) && shortSide > 0 && shortSide <= 1024;
+    };
+    const isMobileScannerView = () => isTouchTabletOrPhone();
+    const isScannerSearchDevice = () => isTouchTabletOrPhone();
+
+    const syncSearchScannerAvailability = () => {
+        const enabled = isScannerSearchDevice();
+        root.classList.toggle('is-search-scanner-enabled', enabled);
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.disabled = !enabled;
+            ui.searchScanner.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+        }
+    };
 
     const setScannerStatus = (message, mode = 'info') => {
         if (!(scanner.status instanceof HTMLElement)) return;
@@ -871,7 +1078,14 @@ if (root) {
         if (!scanned) return;
         playScannerBeep('ok');
 
-        if (scanner.target === 'padre') {
+        if (scanner.target === 'search') {
+            if (ui.search instanceof HTMLInputElement) {
+                ui.search.value = scanned;
+                ui.search.dispatchEvent(new Event('input', { bubbles: true }));
+                ui.search.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            notify('success', 'Codigo detectado para la busqueda.');
+        } else if (scanner.target === 'padre') {
             if (form.padreSearch instanceof HTMLInputElement) {
                 form.padreSearch.value = scanned;
             }
@@ -1025,9 +1239,29 @@ if (root) {
             });
         }
 
+        if (ui.fullscreen instanceof HTMLButtonElement) {
+            ui.fullscreen.addEventListener('click', () => {
+                const nextState = !state.fullscreen;
+                if (requestParentFullscreenState(nextState)) {
+                    setFullscreenState(nextState, { applyLocal: false });
+                    return;
+                }
+                setFullscreenState(nextState, { applyLocal: true });
+            });
+        }
+
         if (ui.create instanceof HTMLButtonElement) {
             ui.create.addEventListener('click', () => {
                 openCreateModal();
+            });
+        }
+
+        if (ui.searchScanner instanceof HTMLButtonElement) {
+            ui.searchScanner.addEventListener('click', () => {
+                if (!scannerModal) return;
+                scanner.target = 'search';
+                setScannerStatus('Escaneo activo para busqueda de componentes.');
+                scannerModal.show();
             });
         }
 
@@ -1044,12 +1278,19 @@ if (root) {
             });
         }
 
-        root.addEventListener('click', (event) => {
+        const handleComponentActionClick = (event) => {
             const target = event.target instanceof Element ? event.target : null;
             if (!target) return;
 
+            const viewBtn = target.closest('.js-componente-view-components');
+            if (viewBtn instanceof HTMLElement) {
+                renderDetailModal(Number(viewBtn.dataset.parentId || 0));
+                return;
+            }
+
             const editBtn = target.closest('.js-componente-edit');
             if (editBtn instanceof HTMLElement) {
+                detailModal?.hide();
                 openEditModal(Number(editBtn.dataset.id || 0));
                 return;
             }
@@ -1058,7 +1299,15 @@ if (root) {
             if (deleteBtn instanceof HTMLElement) {
                 deleteComponente(Number(deleteBtn.dataset.id || 0));
             }
-        });
+        };
+
+        root.addEventListener('click', handleComponentActionClick);
+        if (detailModalEl instanceof HTMLElement) {
+            detailModalEl.addEventListener('click', handleComponentActionClick);
+            detailModalEl.addEventListener('hidden.bs.modal', () => {
+                state.detailParentId = 0;
+            });
+        }
 
         if (form.form instanceof HTMLFormElement) {
             form.form.addEventListener('submit', (event) => {
@@ -1245,6 +1494,25 @@ if (root) {
                 closeResultList('componente');
             });
         }
+
+        window.addEventListener('message', (event) => {
+            if (event.origin !== window.location.origin) return;
+            const data = event.data && typeof event.data === 'object' ? event.data : null;
+            if (!data || data.type !== frameShellFullscreenStateType) return;
+            setFullscreenState(Boolean(data.active), { applyLocal: false });
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (!state.fullscreen) return;
+            if (isEmbedded) {
+                void requestParentFullscreenState(false);
+                return;
+            }
+            setFullscreenState(false, { applyLocal: true });
+        });
+
+        window.addEventListener('resize', syncSearchScannerAvailability);
+        window.addEventListener('orientationchange', syncSearchScannerAvailability);
     };
 
     const initTooltips = () => {
@@ -1255,6 +1523,8 @@ if (root) {
     };
 
     initTooltips();
+    syncFullscreenButton();
+    syncSearchScannerAvailability();
     bindEvents();
     loadOptions()
         .catch(() => {
@@ -1263,5 +1533,10 @@ if (root) {
         .finally(() => {
             loadList();
         });
-}
+};
+
+initComponentesModule(document);
+document.addEventListener('inventario:tab-mounted', (event) => {
+    initComponentesModule(event?.detail?.container || document);
+});
 

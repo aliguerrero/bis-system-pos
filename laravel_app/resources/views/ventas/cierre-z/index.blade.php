@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 @php
@@ -22,7 +22,8 @@
 
 <section
     id="ventas-cierre-z-app"
-    class="ventas-cierre-z-page"
+    class="products-layout ventas-cierre-z-page"
+    data-is-embed="{{ request()->boolean('embed') ? '1' : '0' }}"
     data-can-use-pos="{{ $canUsePos ? '1' : '0' }}"
     data-is-admin-pos="{{ isset($isAdminPos) && $isAdminPos ? '1' : '0' }}"
     data-options-url="{{ route('ventas.cierre-z.options') }}"
@@ -47,21 +48,32 @@
             </div>
         </article>
     @else
-        <article class="ventas-cierre-z-card">
-            <header class="ventas-cierre-z-toolbar">
-                <div class="ventas-cierre-z-toolbar-copy">
-                    <h2 class="h6 mb-1">Sesiones de cierre registradas</h2>
+        <article class="products-card ventas-cierre-z-card">
+            <div class="products-toolbar ventas-cierre-z-toolbar">
+                <div class="products-toolbar-main ventas-cierre-z-toolbar-main">
+                    <div class="ventas-cierre-z-toolbar-copy">
+                        <h2 class="h6 mb-1">Sesiones de cierre registradas</h2>
+                    </div>
+                    <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de cierre Z">
+                        <button type="button" class="btn page-btn-soft btn-icon-only js-vcz-refresh" title="Recargar" aria-label="Recargar">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+                        <button type="button" class="btn page-btn-soft btn-icon-only js-vcz-fullscreen" title="Pantalla completa" aria-label="Pantalla completa" aria-pressed="false">
+                            <i class="bi bi-arrows-fullscreen"></i>
+                        </button>
+                        <button type="button" class="btn page-btn-primary btn-icon-only js-vcz-export" title="Exportar CSV" aria-label="Exportar CSV">
+                            <i class="bi bi-filetype-csv"></i>
+                        </button>
+                    </div>
                 </div>
-                <div class="ventas-cierre-z-toolbar-actions">
-                    <button type="button" class="btn page-btn-soft btn-icon-only js-vcz-refresh" title="Recargar" aria-label="Recargar">
-                        <i class="bi bi-arrow-clockwise"></i>
-                    </button>
-                    <button type="button" class="btn page-btn-primary btn-icon-only js-vcz-export" title="Exportar CSV" aria-label="Exportar CSV">
-                        <i class="bi bi-filetype-csv"></i>
-                    </button>
-                </div>
-            </header>
+            </div>
 
+            <details class="ventas-control-disclosure">
+                <summary class="ventas-control-disclosure-summary">
+                    <span><i class="bi bi-search" aria-hidden="true"></i> Buscador y filtros</span>
+                    <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+                </summary>
+                <div class="ventas-control-disclosure-body">
             <div class="ventas-cierre-z-filters">
                 <div class="row g-2 align-items-end">
                     <div class="col-12 col-md-3 col-lg-2">
@@ -107,33 +119,45 @@
                     </div>
                 </div>
             </div>
+                </div>
+            </details>
 
-            <div class="ventas-cierre-z-summary js-vcz-summary">
-                <div class="ventas-cierre-z-summary-item">
+            <details class="ventas-control-disclosure">
+                <summary class="ventas-control-disclosure-summary">
+                    <span><i class="bi bi-graph-up-arrow" aria-hidden="true"></i> Resumen de cierres</span>
+                    <i class="bi bi-chevron-down ventas-control-disclosure-icon" aria-hidden="true"></i>
+                </summary>
+                <div class="ventas-control-disclosure-body">
+            <div class="products-inline-kpis ventas-cierre-z-summary js-vcz-summary">
+                <article class="products-inline-kpi ventas-cierre-z-summary-item">
                     <span class="ventas-cierre-z-summary-icon"><i class="bi bi-safe2"></i></span>
                     <div>
                         <small>Cierres</small>
                         <strong class="js-vcz-summary-count">0</strong>
                     </div>
-                </div>
-                <div class="ventas-cierre-z-summary-item">
+                </article>
+                <article class="products-inline-kpi ventas-cierre-z-summary-item">
                     <span class="ventas-cierre-z-summary-icon"><i class="bi bi-cash-coin"></i></span>
                     <div>
                         <small>Neto total</small>
                         <strong class="js-vcz-summary-neto">0,00</strong>
                     </div>
-                </div>
-                <div class="ventas-cierre-z-summary-item">
+                </article>
+                <article class="products-inline-kpi ventas-cierre-z-summary-item">
                     <span class="ventas-cierre-z-summary-icon"><i class="bi bi-arrow-left-right"></i></span>
                     <div>
                         <small>Diferencia total</small>
                         <strong class="js-vcz-summary-diff">0,00</strong>
                     </div>
-                </div>
+                </article>
             </div>
+                </div>
+            </details>
 
-            <div class="ventas-cierre-z-table-wrap">
-                <table class="table master-table align-middle mb-0">
+            <div class="products-mobile-cards ventas-cierre-z-mobile-list js-vcz-mobile-list"></div>
+
+            <div class="products-table-wrap ventas-cierre-z-table-wrap">
+                <table class="table products-table master-table align-middle mb-0">
                     <thead>
                         <tr>
                             <th>Z</th>
@@ -143,7 +167,7 @@
                             <th>Cierre</th>
                             <th>Neto VES</th>
                             <th>Diferencia VES</th>
-                            <th class="text-end">Acciones</th>
+                            <th class="text-end master-actions-col">Acciones</th>
                         </tr>
                     </thead>
                     <tbody class="js-vcz-table-body">
@@ -152,17 +176,7 @@
                 </table>
             </div>
 
-            <div class="ventas-cierre-z-mobile-list js-vcz-mobile-list"></div>
-
-            <footer class="ventas-cierre-z-pagination js-vcz-pagination">
-                <button type="button" class="btn page-btn-soft btn-icon-only js-vcz-page-prev" title="Pagina anterior" aria-label="Pagina anterior">
-                    <i class="bi bi-chevron-left"></i>
-                </button>
-                <span class="js-vcz-page-label">Pagina 1 de 1</span>
-                <button type="button" class="btn page-btn-soft btn-icon-only js-vcz-page-next" title="Pagina siguiente" aria-label="Pagina siguiente">
-                    <i class="bi bi-chevron-right"></i>
-                </button>
-            </footer>
+            <div class="master-pagination products-pagination js-vcz-pagination mt-3"></div>
         </article>
     @endif
 </section>

@@ -1,4 +1,4 @@
-@extends('layouts.app')
+@extends(request()->boolean('embed') ? 'layouts.embed' : 'layouts.app')
 
 @section('content')
 @php
@@ -8,10 +8,7 @@
 <section class="page-hero">
     <div>
         <p class="page-kicker mb-2">Configuracion</p>
-        <h1 class="page-title mb-2">Tablas maestras prioritarias</h1>
-        <p class="page-description mb-0">
-            Catalogos base para iniciar operacion: estructura, fiscal, comercial y seguridad.
-        </p>
+        <h1 class="page-title mb-0">Tablas maestras prioritarias</h1>
     </div>
 </section>
 
@@ -48,9 +45,15 @@
     data-tasas-delete-url-template="{{ route('config.tasas.destroy', ['tasaCambio' => '__id__']) }}"
     data-tasas-auto-url="{{ route('config.tasas.auto') }}"
     data-metodo-list-url="{{ route('config.metodos.list') }}"
+    data-metodo-options-url="{{ route('config.metodos.options') }}"
     data-metodo-store-url="{{ route('config.metodos.store') }}"
     data-metodo-update-url-template="{{ route('config.metodos.update', ['metodoPago' => '__id__']) }}"
     data-metodo-delete-url-template="{{ route('config.metodos.destroy', ['metodoPago' => '__id__']) }}"
+    data-cuenta-financiera-list-url="{{ route('config.cuentas-financieras.list') }}"
+    data-cuenta-financiera-options-url="{{ route('config.cuentas-financieras.options') }}"
+    data-cuenta-financiera-store-url="{{ route('config.cuentas-financieras.store') }}"
+    data-cuenta-financiera-update-url-template="{{ route('config.cuentas-financieras.update', ['cuentaFinanciera' => '__id__']) }}"
+    data-cuenta-financiera-delete-url-template="{{ route('config.cuentas-financieras.destroy', ['cuentaFinanciera' => '__id__']) }}"
     data-pos-equipo-list-url="{{ route('config.pos-equipos.list') }}"
     data-pos-equipo-update-url-template="{{ route('config.pos-equipos.update', ['equipo' => '__id__']) }}"
     data-biopago-list-url="{{ route('config.biopago.list') }}"
@@ -69,35 +72,36 @@
     data-metodo-default-icon-url="{{ asset('assets/images/payment-methods/default.svg') }}"
     data-app-base-url="{{ rtrim(url('/'), '/') }}"
 >
-    <aside class="master-sidebar">
-        @foreach ($groupedCatalog as $group => $items)
-            <div class="master-group-block">
-                <p class="master-group-title">{{ $group }}</p>
-                @foreach ($items as $item)
-                    <button
-                        type="button"
-                        class="master-table-btn js-master-table-btn {{ $defaultKey === $item['key'] ? 'is-active' : '' }}"
-                        data-key="{{ $item['key'] }}"
-                    >
-                        <span class="master-table-head">
-                            <span class="master-table-head-label">
-                                <i class="bi {{ $item['icon'] ?? 'bi-circle' }}" aria-hidden="true"></i>
-                                <span>{{ $item['label'] }}</span>
+    <div class="master-tabs-shell">
+        <div class="master-tabs-card">
+            <div class="master-tabs-track js-master-tabs-track" role="tablist" aria-label="Catalogos de configuracion">
+                @foreach ($groupedCatalog as $group => $items)
+                    @foreach ($items as $item)
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected="{{ $defaultKey === $item['key'] ? 'true' : 'false' }}"
+                            class="master-table-btn js-master-table-btn {{ $defaultKey === $item['key'] ? 'is-active' : '' }}"
+                            data-key="{{ $item['key'] }}"
+                            title="{{ $item['label'] }}. {{ $item['description'] }}"
+                            aria-label="{{ $item['label'] }}"
+                        >
+                            <span class="master-table-btn-icon" aria-hidden="true">
+                                <i class="bi {{ $item['icon'] ?? 'bi-circle' }}"></i>
                             </span>
-                            <span class="master-table-count">{{ $item['total'] }}</span>
-                        </span>
-                        <span class="master-table-desc">{{ $item['description'] }}</span>
-                        @if ($item['active'] !== null)
-                            <span class="master-table-meta">Activos: {{ $item['active'] }}</span>
-                        @endif
-                    </button>
+                            <span class="master-table-btn-copy">
+                                <span class="master-table-btn-title">{{ $item['label'] }}</span>
+                                <span class="master-table-count">{{ $item['total'] }}</span>
+                            </span>
+                        </button>
+                    @endforeach
                 @endforeach
             </div>
-        @endforeach
-    </aside>
+        </div>
+    </div>
 
     <div class="master-main">
-        <div class="master-mobile-switch d-lg-none">
+        <div class="master-mobile-switch d-none">
             <label for="master_table_select" class="form-label mb-1">Catalogo de configuracion</label>
             <select id="master_table_select" class="form-select js-master-table-select">
                 @foreach ($groupedCatalog as $group => $items)
@@ -118,7 +122,10 @@
                 <p class="master-description js-master-description mb-0">{{ $selected['description'] ?? '' }}</p>
             </div>
             <div class="master-controls">
-                <div class="master-controls-group">
+                <div class="master-controls-group input-group">
+                    <span class="input-group-text" aria-hidden="true">
+                        <i class="bi bi-search"></i>
+                    </span>
                     <input
                         type="search"
                         class="form-control master-search js-master-search"
@@ -133,40 +140,16 @@
                     >
                         <i class="bi bi-plus-circle" aria-hidden="true"></i>
                     </button>
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only master-refresh-icon-btn js-master-refresh"
+                        title="Actualizar tabla"
+                        aria-label="Actualizar tabla"
+                    >
+                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                    </button>
                 </div>
-                <button
-                    type="button"
-                    class="btn master-refresh-icon-btn js-master-refresh"
-                    title="Actualizar tabla"
-                    aria-label="Actualizar tabla"
-                >
-                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
-                </button>
             </div>
-        </div>
-
-        <div class="master-sucursal-stats js-master-sucursal-stats d-none">
-            <article class="master-sucursal-stat">
-                <p class="master-sucursal-stat-label mb-1">
-                    <i class="bi bi-database me-1" aria-hidden="true"></i>
-                    Registros
-                </p>
-                <p class="master-sucursal-stat-value mb-0 js-master-stat-total">0</p>
-            </article>
-            <article class="master-sucursal-stat">
-                <p class="master-sucursal-stat-label mb-1">
-                    <i class="bi bi-check-circle me-1" aria-hidden="true"></i>
-                    Activas (pagina)
-                </p>
-                <p class="master-sucursal-stat-value mb-0 js-master-stat-active">0</p>
-            </article>
-            <article class="master-sucursal-stat">
-                <p class="master-sucursal-stat-label mb-1">
-                    <i class="bi bi-slash-circle me-1" aria-hidden="true"></i>
-                    Inactivas (pagina)
-                </p>
-                <p class="master-sucursal-stat-value mb-0 js-master-stat-inactive">0</p>
-            </article>
         </div>
 
         <div class="master-mobile-cards js-master-mobile-cards"></div>
@@ -1327,8 +1310,270 @@
     </div>
 </div>
 
+<div class="modal fade" id="masterCuentaFinancieraModal" tabindex="-1" aria-labelledby="masterCuentaFinancieraModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable modal-fullscreen-lg-down master-account-modal-dialog">
+        <div class="modal-content master-account-modal-content">
+            <div class="modal-header master-account-modal-header">
+                <h2 class="modal-title fs-5 js-master-cuenta-modal-title" id="masterCuentaFinancieraModalLabel">Nueva cuenta financiera</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <form class="js-master-cuenta-form master-account-modal-form" novalidate>
+                <div class="alert alert-danger d-none mx-3 mt-3 mb-0" role="alert" data-form-error-summary></div>
+                <div class="modal-body master-account-modal-body">
+                    <input type="hidden" name="id" class="js-master-cuenta-id">
+                    <section class="master-account-intro" aria-label="Resumen de registro">
+                        <div class="master-account-intro-copy">
+                            <span class="master-account-intro-kicker">Tesoreria operativa</span>
+                            <h3 class="master-account-intro-title">Registra una cuenta con moneda, saldo base y metodos compatibles.</h3>
+                            <p class="master-account-intro-text">
+                                La moneda sale de las tasas de cambio registradas y filtra automaticamente los metodos de pago que puedes vincular.
+                            </p>
+                        </div>
+                        <div class="master-account-intro-tags" aria-hidden="true">
+                            <span><i class="bi bi-currency-exchange" aria-hidden="true"></i>Tasas activas</span>
+                            <span><i class="bi bi-phone" aria-hidden="true"></i>Responsive</span>
+                            <span><i class="bi bi-moon-stars" aria-hidden="true"></i>Modo oscuro</span>
+                        </div>
+                    </section>
+                    <div class="row g-4 master-account-grid">
+                        <div class="col-12 col-xl-7 master-account-main">
+                            <div class="row g-3">
+                                <div class="col-12 col-md-7">
+                                    <label for="master_cuenta_nombre" class="form-label d-flex align-items-center gap-1">
+                                        <span>Nombre de cuenta</span>
+                                        <i
+                                            class="bi bi-question-circle-fill field-help-icon"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Alias operativo para reconocer la cuenta en notas, saldos y reportes."
+                                            aria-hidden="true"
+                                        ></i>
+                                    </label>
+                                    <input
+                                        type="text"
+                                        class="form-control js-master-cuenta-nombre"
+                                        id="master_cuenta_nombre"
+                                        name="nombre"
+                                        maxlength="120"
+                                        placeholder="Ej: Banco principal tesoreria"
+                                        required
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-nombre"></div>
+                                </div>
+                                <div class="col-12 col-md-5">
+                                    <label for="master_cuenta_moneda" class="form-label">Moneda</label>
+                                    <select
+                                        class="form-select js-master-cuenta-moneda"
+                                        id="master_cuenta_moneda"
+                                        name="moneda"
+                                        required
+                                    >
+                                        <option value="VES">VES</option>
+                                    </select>
+                                    <small class="form-text-help js-master-cuenta-currency-note">
+                                        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                                        Monedas disponibles segun las tasas de cambio activas registradas.
+                                    </small>
+                                    <div class="invalid-feedback js-master-cuenta-error-moneda"></div>
+                                </div>
+                                <div class="col-12 col-md-7">
+                                    <label for="master_cuenta_institucion" class="form-label">Institucion</label>
+                                    <input
+                                        type="text"
+                                        class="form-control js-master-cuenta-institucion"
+                                        id="master_cuenta_institucion"
+                                        name="institucion"
+                                        maxlength="120"
+                                        placeholder="Ej: Banco de Venezuela, Zelle, Binance, Caja chica"
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-institucion"></div>
+                                </div>
+                                <div class="col-12 col-md-5">
+                                    <label for="master_cuenta_tipo" class="form-label">Tipo de cuenta</label>
+                                    <select id="master_cuenta_tipo" name="tipo_cuenta" class="form-select js-master-cuenta-tipo" required>
+                                        <option value="corriente">Corriente</option>
+                                        <option value="ahorro">Ahorro</option>
+                                        <option value="caja">Caja</option>
+                                        <option value="billetera">Billetera</option>
+                                        <option value="otro">Otro</option>
+                                    </select>
+                                    <div class="invalid-feedback js-master-cuenta-error-tipo_cuenta"></div>
+                                </div>
+                                <div class="col-12 col-md-8">
+                                    <label for="master_cuenta_titular" class="form-label">Titular</label>
+                                    <input
+                                        type="text"
+                                        class="form-control js-master-cuenta-titular"
+                                        id="master_cuenta_titular"
+                                        name="titular"
+                                        maxlength="160"
+                                        placeholder="Ej: Inversiones Demo C.A."
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-titular"></div>
+                                </div>
+                                <div class="col-12 col-md-4">
+                                    <label for="master_cuenta_documento" class="form-label">Documento</label>
+                                    <input
+                                        type="text"
+                                        class="form-control js-master-cuenta-documento"
+                                        id="master_cuenta_documento"
+                                        name="documento_titular"
+                                        maxlength="40"
+                                        placeholder="Ej: J-12345678-9"
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-documento_titular"></div>
+                                </div>
+                                <div class="col-12 col-md-6">
+                                    <label for="master_cuenta_numero" class="form-label">Cuenta / identificador</label>
+                                    <input
+                                        type="text"
+                                        class="form-control js-master-cuenta-numero"
+                                        id="master_cuenta_numero"
+                                        name="numero_cuenta"
+                                        maxlength="80"
+                                        placeholder="Numero de cuenta, correo o alias"
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-numero_cuenta"></div>
+                                </div>
+                                <div class="col-12 col-md-3">
+                                    <label for="master_cuenta_telefono" class="form-label">Telefono</label>
+                                    <input
+                                        type="text"
+                                        class="form-control js-master-cuenta-telefono"
+                                        id="master_cuenta_telefono"
+                                        name="telefono"
+                                        maxlength="40"
+                                        placeholder="0412..."
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-telefono"></div>
+                                </div>
+                                <div class="col-12 col-md-3">
+                                    <label for="master_cuenta_email" class="form-label">Correo</label>
+                                    <input
+                                        type="email"
+                                        class="form-control js-master-cuenta-email"
+                                        id="master_cuenta_email"
+                                        name="email"
+                                        maxlength="180"
+                                        placeholder="tesoreria@demo.com"
+                                    >
+                                    <div class="invalid-feedback js-master-cuenta-error-email"></div>
+                                </div>
+                                <div class="col-12">
+                                    <label for="master_cuenta_descripcion" class="form-label">Descripcion</label>
+                                    <textarea
+                                        class="form-control js-master-cuenta-descripcion"
+                                        id="master_cuenta_descripcion"
+                                        name="descripcion"
+                                        rows="3"
+                                        maxlength="1200"
+                                        placeholder="Uso previsto, observaciones operativas o datos adicionales."
+                                    ></textarea>
+                                    <div class="invalid-feedback js-master-cuenta-error-descripcion"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-12 col-xl-5 master-account-side">
+                            <section class="master-financial-box master-account-panel mb-3" aria-label="Saldo y comportamiento">
+                                <div class="master-account-panel-body">
+                                    <div class="d-flex flex-column flex-md-row align-items-md-start justify-content-between gap-3 mb-3">
+                                        <div>
+                                            <h3 class="master-financial-box-title mb-1">Saldo y comportamiento</h3>
+                                            <p class="master-financial-box-text small mb-0">
+                                                Define con cuanto inicia la cuenta y si puede quedar por debajo de cero.
+                                            </p>
+                                        </div>
+                                        <span class="master-financial-balance-pill js-master-cuenta-balance-kicker">Saldo inicial</span>
+                                    </div>
+                                    <div class="row g-3">
+                                        <div class="col-12 col-md-6 col-lg-12">
+                                            <label for="master_cuenta_saldo_inicial" class="form-label">Saldo inicial</label>
+                                            <input
+                                                type="number"
+                                                class="form-control js-master-cuenta-saldo-inicial"
+                                                id="master_cuenta_saldo_inicial"
+                                                name="saldo_inicial"
+                                                step="0.01"
+                                                min="-999999999999.99"
+                                                max="999999999999.99"
+                                                value="0"
+                                            >
+                                            <div class="invalid-feedback js-master-cuenta-error-saldo_inicial"></div>
+                                            <small class="form-text-help">
+                                                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                                                En edicion ya no cambia este valor: desde ese punto los ajustes deben hacerse con notas.
+                                            </small>
+                                        </div>
+                                        <div class="col-12 col-md-6 col-lg-12">
+                                            <div class="master-financial-balance-card">
+                                                <div class="master-financial-balance-label mb-1">Saldo actual</div>
+                                                <strong class="d-block fs-5 js-master-cuenta-saldo-actual-preview">0,00</strong>
+                                                <small class="js-master-cuenta-saldo-actual-note">Se actualiza con saldo inicial, notas credito/debito y anulaciones.</small>
+                                            </div>
+                                        </div>
+                                        <div class="col-12">
+                                            <div class="form-check form-switch">
+                                                <input class="form-check-input js-master-cuenta-permite-negativo" type="checkbox" role="switch" id="master_cuenta_permite_negativo" name="permite_saldo_negativo">
+                                                <label class="form-check-label" for="master_cuenta_permite_negativo">Permitir saldo negativo</label>
+                                            </div>
+                                            <small class="form-text-help">
+                                                <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+                                                Util para cuentas puente, sobregiros o cajas en regularizacion.
+                                            </small>
+                                        </div>
+                                        <div class="col-12">
+                                            <div class="form-check form-switch">
+                                                <input class="form-check-input js-master-cuenta-activo" type="checkbox" role="switch" id="master_cuenta_activo" name="activo" checked>
+                                                <label class="form-check-label" for="master_cuenta_activo">Cuenta activa</label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="master-financial-box master-account-panel" aria-label="Metodos de pago vinculados">
+                                <div class="master-account-panel-body">
+                                    <div class="mb-3">
+                                        <h3 class="master-financial-box-title mb-1">Metodos de pago vinculados</h3>
+                                        <p class="master-financial-box-text small mb-0">
+                                            Solo podras usar en notas los metodos compatibles con la moneda seleccionada.
+                                        </p>
+                                    </div>
+                                    <div class="master-linked-grid js-master-cuenta-metodos-list">
+                                        <div class="master-linked-empty">Cargando metodos de pago...</div>
+                                    </div>
+                                    <div class="invalid-feedback d-block js-master-cuenta-error-metodos_pago"></div>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer master-account-modal-footer">
+                    <button
+                        type="button"
+                        class="btn page-btn-soft btn-icon-only"
+                        data-bs-dismiss="modal"
+                        title="Cerrar"
+                        aria-label="Cerrar"
+                    >
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
+                    <button
+                        type="submit"
+                        class="btn page-btn-primary btn-icon-only js-master-cuenta-submit"
+                        title="Guardar"
+                        aria-label="Guardar"
+                    >
+                        <i class="bi bi-check2-circle" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <div class="modal fade" id="masterMetodoPagoModal" tabindex="-1" aria-labelledby="masterMetodoPagoModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable modal-fullscreen-lg-down">
         <div class="modal-content">
             <div class="modal-header">
                 <h2 class="modal-title fs-5 js-master-metodo-modal-title" id="masterMetodoPagoModalLabel">Nuevo metodo de pago</h2>
@@ -1387,19 +1632,22 @@
                                     class="bi bi-question-circle-fill field-help-icon"
                                     data-bs-toggle="tooltip"
                                     data-bs-placement="top"
-                                    title="Codigo corto de moneda. Ej: VES, USD, EUR, USDT."
+                                    title="La moneda debe existir en las tasas de cambio registradas."
                                     aria-hidden="true"
                                 ></i>
                             </label>
-                            <input
-                                type="text"
-                                class="form-control js-master-metodo-moneda"
+                            <select
+                                class="form-select js-master-metodo-moneda"
                                 id="master_metodo_moneda"
                                 name="moneda"
-                                maxlength="10"
-                                placeholder="Ej: VES"
                                 required
                             >
+                                <option value="VES">VES</option>
+                            </select>
+                            <small class="form-text-help js-master-metodo-currency-note">
+                                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                                Monedas disponibles segun las tasas de cambio activas registradas.
+                            </small>
                             <div class="invalid-feedback js-master-metodo-error-moneda"></div>
                         </div>
                         <div class="col-12 col-md-8">
@@ -1457,6 +1705,22 @@
                                 <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
                                 Solo metodos activos deben mostrarse en el punto de venta.
                             </small>
+                        </div>
+                        <div class="col-12">
+                            <section class="master-financial-box">
+                                <div class="master-account-panel-body">
+                                    <div class="mb-3">
+                                        <h3 class="master-financial-box-title mb-1">Cuentas financieras asociadas</h3>
+                                        <p class="master-financial-box-text small mb-0">
+                                            Vincula solo cuentas activas de la misma moneda para que las notas ajusten el saldo correcto.
+                                        </p>
+                                    </div>
+                                    <div class="master-linked-grid js-master-metodo-cuentas-list">
+                                        <div class="master-linked-empty">Cargando cuentas financieras...</div>
+                                    </div>
+                                    <div class="invalid-feedback d-block js-master-metodo-error-cuentas_financieras"></div>
+                                </div>
+                            </section>
                         </div>
                         <div class="col-12">
                             <section class="master-metodo-config-box" aria-label="Configuracion operativa de caja y cambio">

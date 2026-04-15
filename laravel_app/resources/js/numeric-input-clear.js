@@ -1,8 +1,7 @@
 const numericInputSelector = [
-    'input[type="number"]',
-    'input[inputmode="numeric"]',
-    'input[inputmode="decimal"]',
     'input[data-clear-number-on-focus]',
+    'input[data-clear-number-on-focus="1"]',
+    'input[data-clear-number-on-focus="true"]',
 ]
     .map((selector) => `${selector}:not([readonly]):not([disabled]):not([data-no-auto-clear])`)
     .join(', ');
@@ -31,9 +30,6 @@ document.addEventListener('pointerdown', (event) => {
     const input = findNumericInput(event.target);
     if (!(input instanceof HTMLInputElement)) return;
     pointerPending.add(input);
-    if (document.activeElement === input) {
-        clearNumericInput(input);
-    }
 }, true);
 
 document.addEventListener('focusin', (event) => {

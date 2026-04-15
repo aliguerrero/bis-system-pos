@@ -1,6 +1,7 @@
-const root = document.getElementById('cash-close-ticket-config-app');
+﻿const initConfiguracionCashCloseTicketsModule = (scope = document) => {
+    const root = scope.querySelector('#cash-close-ticket-config-app');
 
-if (root) {
+    if (root) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const bootstrapEl = document.getElementById('cash-close-ticket-config-bootstrap');
     const parseBootstrap = () => {
@@ -315,7 +316,7 @@ if (root) {
         }
         const note = stat?.closest('.ticket-config-stat')?.querySelector('small');
         if (note instanceof HTMLElement) {
-            note.textContent = `${template.ancho_mm} mm · ${template.configuracion.impresion.copias} copia(s) · ${template.configuracion.detalle.mostrar_facturas ? 'con facturas' : 'sin facturas'}`;
+            note.textContent = `${template.ancho_mm} mm Â· ${template.configuracion.impresion.copias} copia(s) Â· ${template.configuracion.detalle.mostrar_facturas ? 'con facturas' : 'sin facturas'}`;
         }
     };
 
@@ -770,3 +771,12 @@ if (root) {
 
     setActivePanel(state.activePanel && state.templates[state.activePanel] ? state.activePanel : fallbackCode);
 }
+
+};
+
+initConfiguracionCashCloseTicketsModule(document);
+window.addEventListener('bis:app-content-mounted', (event) => {
+    const scope = event?.detail?.root instanceof HTMLElement ? event.detail.root : document;
+    initConfiguracionCashCloseTicketsModule(scope);
+});
+
