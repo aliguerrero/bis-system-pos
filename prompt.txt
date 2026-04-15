@@ -1,0 +1,42 @@
+Trabaja la vista indicada manteniendo un patron profesional, responsive y consistente con el sistema. Aplica cada regla solo cuando la vista tenga ese elemento; si no existe buscador, KPI, tabla, paginador, modal o escaner, no fuerces ese bloque.
+
+En productos, proveedores y vistas hermanas de inventario con listado principal, toma como referencia visual directa la vista Componentes: dentro del `article` debe existir un encabezado interno con `page-kicker` y titulo corto alineado a la izquierda, las acciones icon-only agrupadas arriba a la derecha, y debajo bloques plegables separados para `Busqueda` y `Resumen` antes del contenedor de cards o tabla.
+
+Quiero que:
+1. La vista se extienda al maximo alto disponible dentro del administrador y tambien cuando viva embebida dentro de un hub o contenedor padre.
+2. El scroll principal no debe quedar bloqueado por iframes, modales, fullscreen o contenedores internos.
+3. Si la vista tiene tabla o listado largo, replica el patron estructural de Proveedores: card principal, toolbar arriba, bloques plegables si existen, contenedor de cards moviles, contenedor de tabla y debajo el paginador. El desplazamiento debe ocurrir dentro del contenedor de tabla/cards, manteniendo toolbar, filtros, KPI y paginador estables.
+4. Oculta visualmente las barras de scroll sin desactivar la capacidad de desplazamiento con rueda del mouse, trackpad o tactil.
+5. Si la vista tiene toolbar, las acciones deben ir agrupadas, icon-only, sin textos visibles, con icono blanco y fondo de color vivo.
+6. Usa colores vivos y consistentes para acciones: azul para recargar/pantalla completa/acciones neutras, verde para crear/guardar/exportar/aplicar, rojo vivo para eliminar/anular/destruir, y un color distintivo para acciones especiales cuando aplique.
+7. El boton de recargar debe usar el mismo estilo visual del modulo.
+8. Si aplica, agrega boton de pantalla completa con soporte correcto en vista normal y embebida, sin afectar modales ni teclado virtual.
+9. Si la vista tiene buscador o filtros, colocalos dentro de una pestana plegable/recogible y dejalos compactos.
+10. Si la vista tiene KPI o resumen, colocalos dentro de una pestana plegable/recogible; los KPI deben ser compactos y distribuir los totales por linea de forma clara, evitando ocupar espacio innecesario.
+11. Si la vista tiene buscador, integra dentro del buscador la opcion de escaner solo en telefonos y tablets usando deteccion tactil, no solo ancho de pantalla.
+12. Los botones de accion en tablas y cards deben tener contraste correcto, ser icon-only y sin texto visible; editar/ver neutro en azul, eliminar/anular en rojo vivo, exportar/guardar en verde y acciones especiales con color propio claramente distinguible.
+13. El boton de eliminar/anular debe verse con fondo rojo vivo e icono blanco en tablas y cards moviles cuando represente una accion destructiva.
+14. Para eliminar registros usa confirmacion fuerte: pedir escribir CONFIRMAR en mayuscula. Si el registro tiene relaciones que comprometen integridad, no lo elimines y ofrece desactivarlo cuando exista campo de estado/activo.
+15. Si la vista tiene paginador, debe seguir exactamente el patron de Proveedores: un contenedor debajo de la tabla/cards y fuera del area scrolleable, botones icon-only para anterior/siguiente, numeros de pagina, estado activo claro y texto final tipo Pagina X de Y.
+16. El modal de registro/edicion/detalle debe abrir centrado en la vista principal, no atrapado visualmente por el padre, y debe funcionar bien en movil, tablet y desktop.
+17. El teclado virtual de la app debe aparecer por encima de fullscreen, modales e iframes, y no quedar encerrado dentro del contenedor embebido.
+18. En modo oscuro no debe haber fondos blancos: revisa cards, tablas, chips, badges, previews, tabs, paneles, modales y bloques internos.
+19. Los textos principales de identificacion en tablas y cards, como nombres, titulos de producto, razon social, cliente o equivalentes, deben respetar el contraste segun tema: claros o blancos en modo oscuro y tonos oscuros legibles en modo claro.
+20. Si la vista vive dentro de un hub, el contenedor de pestanas no debe heredar alturas desproporcionadas de la vista interna.
+21. En movil, las pestanas del hub deben verse compactas, desplazables y preferiblemente icon-only cuando el espacio sea reducido.
+22. Agrega un header/titulo de seccion con el mismo lenguaje visual del sistema cuando la vista aun no lo tenga.
+23. Compila, publica el build y verifica que no haya errores de sintaxis, manifest o carga de assets.
+24. En hubs de inventario en movil, el scroll de la vista cargada dentro del iframe debe entregar el gesto al scroll del main cuando llegue a su limite superior o inferior, igual que en Cobros, sin obligar al usuario a tocar el borde de la pantalla.
+25. En tablet vertical tactil, los registros y tablas largas deben cambiar a cards como en telefono para que los elementos se lean completos sin depender de la tabla.
+26. En vistas de inventario embebidas dentro del hub, el article principal y sus contenedores internos no deben quedar con altura fija o scroll congelado; deben adaptarse al contenido real y permitir desplazamiento fluido dentro del listado o cards cuando corresponda.
+27. En inventario embebido no debe quedar espacio muerto o vacio al final del article/card por reservar altura de viewport; el main interno, el iframe y el contenedor principal deben medir segun contenido real y no dejar bloques vacios innecesarios.
+28. En productos y proveedores embebidos dentro del hub de inventario no se debe agrandar el iframe para corregir altura; el iframe debe mantenerse estable y el ajuste debe hacerse dentro del article/card interno, llenando el alto disponible del frame y dejando el scroll en la tabla o cards segun la vista.
+29. En Componentes de inventario, agrupa las relaciones por producto compuesto; no muestres cada componente como registro principal. Los componentes deben abrirse desde un boton de detalle del producto compuesto. Para eliminar una relacion exige escribir CONFIRMAR y, si el producto compuesto ya tiene ventas registradas, no permitas eliminar y muestra una notificacion clara.
+30. Los bloques plegables `details` o disclosures deben iniciar recogidos por defecto, salvo que exista una razon operativa critica para mostrarlos abiertos al cargar la vista.
+31. En listas seleccionables con checkbox, tocar o hacer click en la fila o card completa debe marcar o desmarcar el registro; el checkbox no debe ser el unico punto interactivo.
+32. Los modales de vistas embebidas deben montarse sobre el `body` de la vista para no quedar atrapados por el contenedor padre; si el modal ofrece pantalla completa, esa accion debe usar el fullscreen de la vista principal o shell, no un fullscreen local del cuadro.
+33. En modales con tablas o cards largas, el scroll debe vivir solo en el contenedor central del listado, sin bloquearse, sin dejar registros ocultos detras del footer o paginador, y manteniendo el gesto fluido en desktop y tactil.
+34. En impresion termica por cola Windows deben soportarse colas locales y colas compartidas en red; si llega un nombre UNC o compartido, resuelve la cola instalada o intenta conectar la impresora antes de fallar.
+35. En listados largos dentro de modales o vistas embebidas, el ultimo registro nunca debe quedar tapado por footers, barras inferiores, tabs o safe areas; reserva el espacio interior necesario dentro del contenedor scrolleable, no agrandando el iframe ni el modal completo.
+36. En tablas o cards seleccionables, la fila completa debe alternar la seleccion con un toque o click, pero los controles interactivos internos como checkbox, inputs, botones, links, labels, selects y paginadores no deben disparar una segunda alternancia accidental.
+37. Si una vista tiene listado y permite eliminar registros, agrega seleccion multiple con checkbox por fila o card, soporte para marcar tocando la fila o card completa, y un boton de eliminacion agrupada dentro de la toolbar principal junto a acciones como actualizar o pantalla completa. La eliminacion multiple debe reutilizar exactamente los mismos criterios de eliminacion de la vista: confirmacion fuerte escribiendo CONFIRMAR, bloqueo cuando existan relaciones que comprometan integridad y opcion de desactivar cuando la vista ya contemple ese flujo para registros bloqueados.

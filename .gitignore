@@ -14,6 +14,9 @@ _server_*.blade.php
 _server_laravel.log
 _ftp_cmd*.txt
 Nuevo Documento de texto.txt
+datos.txt
+ali-guerrero.tail325621.ts.net.crt
+ali-guerrero.tail325621.ts.net.key
 
 # Local runtime/uploads (do not version)
 uploads/
