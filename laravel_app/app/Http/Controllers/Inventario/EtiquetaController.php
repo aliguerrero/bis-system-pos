@@ -2355,6 +2355,12 @@ class EtiquetaController extends Controller
             'Courier New' => ['regular' => 'C:\\Windows\\Fonts\\cour.ttf', 'bold' => 'C:\\Windows\\Fonts\\courbd.ttf'],
             'Times New Roman' => ['regular' => 'C:\\Windows\\Fonts\\times.ttf', 'bold' => 'C:\\Windows\\Fonts\\timesbd.ttf'],
         ];
+        $projectFontDirectories = [
+            resource_path('fonts'),
+            public_path('fonts'),
+            public_path('assets/fonts'),
+            storage_path('app/fonts'),
+        ];
 
         $style = $bold ? 'bold' : 'regular';
         $fallbackStyle = $bold ? 'regular' : 'bold';
@@ -2363,17 +2369,148 @@ class EtiquetaController extends Controller
             $windowsFonts[$family][$fallbackStyle] ?? null,
             $windowsFonts['Arial'][$style],
             $windowsFonts['Arial'][$fallbackStyle],
-            $bold ? '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf' : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-            '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
         ];
 
+        foreach ($projectFontDirectories as $directory) {
+            $candidates[] = $directory . DIRECTORY_SEPARATOR . ($bold ? 'DejaVuSans-Bold.ttf' : 'DejaVuSans.ttf');
+            $candidates[] = $directory . DIRECTORY_SEPARATOR . 'DejaVuSans.ttf';
+        }
+
+        $candidates[] = $bold ? '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf' : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+        $candidates[] = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+
         foreach ($candidates as $path) {
-            if (is_string($path) && is_file($path)) {
+            if ($this->canUseGdFontPath($path)) {
                 return $path;
             }
         }
 
         return null;
+    }
+
+    private function canUseGdFontPath(mixed $path): bool
+    {
+        if (!is_string($path) || trim($path) === '') {
+            return false;
+        }
+
+        $path = trim($path);
+        if (!$this->isPathAllowedByOpenBaseDir($path)) {
+            return false;
+        }
+
+        return @is_file($path) && @is_readable($path);
+    }
+
+    private function isPathAllowedByOpenBaseDir(string $path): bool
+    {
+        $openBaseDir = trim((string) ini_get('open_basedir'));
+        if ($openBaseDir === '') {
+            return true;
+        }
+
+        $normalizedPath = $this->normalizePathForOpenBaseDirComparison($path);
+        if ($normalizedPath === '') {
+            return false;
+        }
+
+        $allowedDirectories = explode(PATH_SEPARATOR, $openBaseDir);
+        foreach ($allowedDirectories as $allowedDirectory) {
+            $normalizedAllowedDirectory = $this->normalizePathForOpenBaseDirComparison((string) $allowedDirectory);
+            if ($normalizedAllowedDirectory === '') {
+                continue;
+            }
+
+            if ($this->isPathInsideAllowedDirectory($normalizedPath, $normalizedAllowedDirectory)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function normalizePathForOpenBaseDirComparison(string $path): string
+    {
+        $path = trim($path);
+        if ($path === '') {
+            return '';
+        }
+
+        if (!$this->isAbsoluteFilesystemPath($path)) {
+            $cwd = getcwd();
+            if (is_string($cwd) && trim($cwd) !== '') {
+                $path = rtrim($cwd, '\\/') . DIRECTORY_SEPARATOR . ltrim($path, '\\/');
+            }
+        }
+
+        $path = str_replace('\\', '/', $path);
+        $prefix = '';
+        if (preg_match('/^[A-Za-z]:/', $path) === 1) {
+            $prefix = strtoupper(substr($path, 0, 2));
+            $path = substr($path, 2);
+        }
+
+        $absolute = str_starts_with($path, '/');
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+
+            if ($segment === '..') {
+                if ($segments !== []) {
+                    array_pop($segments);
+                }
+                continue;
+            }
+
+            $segments[] = $segment;
+        }
+
+        $normalized = implode('/', $segments);
+        if ($prefix !== '') {
+            return $prefix . ($normalized !== '' ? '/' . $normalized : '');
+        }
+
+        if ($absolute) {
+            return '/' . $normalized;
+        }
+
+        return $normalized;
+    }
+
+    private function isAbsoluteFilesystemPath(string $path): bool
+    {
+        $path = trim($path);
+
+        return $path !== ''
+            && (
+                str_starts_with($path, '/')
+                || str_starts_with($path, '\\\\')
+                || preg_match('/^[A-Za-z]:[\\\\\\/]/', $path) === 1
+            );
+    }
+
+    private function isPathInsideAllowedDirectory(string $path, string $allowedDirectory): bool
+    {
+        $path = $this->normalizePathComparisonCase($path);
+        $allowedDirectory = $this->normalizePathComparisonCase($allowedDirectory);
+
+        if ($allowedDirectory === '/') {
+            return str_starts_with($path, '/');
+        }
+
+        $allowedDirectory = rtrim($allowedDirectory, '/');
+        if ($allowedDirectory === '') {
+            return false;
+        }
+
+        return $path === $allowedDirectory || str_starts_with($path, $allowedDirectory . '/');
+    }
+
+    private function normalizePathComparisonCase(string $path): string
+    {
+        return preg_match('/^[A-Za-z]:/', $path) === 1 ? strtolower($path) : $path;
     }
 
     private function resolveGdFontSize(float $sizePt): int
