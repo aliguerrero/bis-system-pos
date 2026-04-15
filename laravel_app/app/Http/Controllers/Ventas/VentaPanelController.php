@@ -4,11 +4,14 @@ namespace App\Http\Controllers\Ventas;
 
 use App\Http\Controllers\Controller;
 use App\Models\BiopagoConfiguracion;
+use App\Support\AdminCredentialResolver;
 use App\Support\BiopagoGateway;
+use App\Support\PosAdminApprovalService;
 use App\Support\ProductUnitCatalog;
 use App\Support\PosEquipoRegistry;
 use App\Support\ThermalTicketPrintService;
 use App\Support\TiendaOnlineCartService;
+use App\Support\UserAccessService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,6 +49,11 @@ class VentaPanelController extends Controller
     private const CREDIT_STATE_PAID = 'pagado';
     private const CREDIT_STATE_CANCELED = 'anulada';
     private const MONEY_TOLERANCE_USD = 0.02;
+    private const LINE_TYPE_PRODUCT = 'producto';
+    private const LINE_TYPE_SERVICE = 'servicio';
+    private const LINE_TYPE_CHARGE = 'cargo';
+    private const DELIVERY_CHARGE_SKU = 'DELIVERY';
+    private const DELIVERY_CHARGE_DESCRIPTION = 'Servicio delivery';
     /**
      * @var array<int, string>
      */
@@ -63,13 +71,21 @@ class VentaPanelController extends Controller
     /**
      * @var array<int, string>
      */
-    private const LINE_TYPES = ['producto', 'servicio'];
+    private const LINE_TYPES = [self::LINE_TYPE_PRODUCT, self::LINE_TYPE_SERVICE, self::LINE_TYPE_CHARGE];
+    /**
+     * @var array<int, string>
+     */
+    private const QUICK_PRODUCT_SUPPORTED_CURRENCIES = ['VES', 'USD', 'EUR', 'CNY', 'TRY', 'RUB', 'USDT', 'COP', 'BRL'];
+    private const QUICK_PRODUCT_DEFAULT_IMAGE = 'assets/images/products/default.svg';
 
     public function __construct(
         private readonly PosEquipoRegistry $equipoRegistry,
         private readonly BiopagoGateway $biopagoGateway,
         private readonly ThermalTicketPrintService $thermalTicketPrintService,
-        private readonly TiendaOnlineCartService $tiendaOnlineCartService
+        private readonly TiendaOnlineCartService $tiendaOnlineCartService,
+        private readonly UserAccessService $userAccess,
+        private readonly AdminCredentialResolver $adminCredentialResolver,
+        private readonly PosAdminApprovalService $posAdminApprovals
     ) {
     }
 
@@ -296,6 +312,7 @@ class VentaPanelController extends Controller
         $equipoId = $this->resolveCurrentPosEquipoId($request);
         $lockEnabled = $this->supportsCreditLocks();
         $hasCreditPaymentsTable = Schema::hasTable('ventas_credito_abonos');
+        $hasCustomerPhoneColumn = Schema::hasColumn('clientes', 'telefono');
 
         $query = DB::table('ventas_credito as vc')
             ->join('ventas as v', 'v.id', '=', 'vc.venta_id')
@@ -321,6 +338,11 @@ class VentaPanelController extends Controller
                 'c.rif as cliente_rif',
                 'c.razon_social as cliente_nombre',
             ]);
+        if ($hasCustomerPhoneColumn) {
+            $query->addSelect('c.telefono as cliente_telefono');
+        } else {
+            $query->addSelect(DB::raw('NULL as cliente_telefono'));
+        }
         if ($hasCreditPaymentsTable) {
             $abonosSubquery = DB::table('ventas_credito_abonos as vca')
                 ->selectRaw('vca.venta_credito_id, COUNT(*) as abonos_count')
@@ -372,6 +394,7 @@ class VentaPanelController extends Controller
                     : null;
                 $customerRif = trim((string) ($row->cliente_rif ?? ''));
                 $customerName = trim((string) ($row->cliente_nombre ?? ''));
+                $customerPhone = trim((string) ($row->cliente_telefono ?? ''));
                 $customerLabel = trim(implode(' | ', array_values(array_filter([$customerRif, $customerName], static fn ($value): bool => $value !== ''))));
                 $lockEquipoId = null;
                 $lockExpiresAt = null;
@@ -400,6 +423,7 @@ class VentaPanelController extends Controller
                 $canCancel = $estadoRaw === self::CREDIT_STATE_OPEN
                     && $abonosCount <= 0
                     && !$blockedElsewhere;
+                $canDelete = !$blockedElsewhere;
                 $cancelBlockReason = null;
                 if ($estadoRaw === self::CREDIT_STATE_PAID) {
                     $cancelBlockReason = 'Cuenta pagada.';
@@ -410,6 +434,10 @@ class VentaPanelController extends Controller
                 } elseif ($blockedElsewhere) {
                     $cancelBlockReason = 'Abierta en otra caja.';
                 }
+                $deleteBlockReason = null;
+                if ($blockedElsewhere) {
+                    $deleteBlockReason = 'Abierta en otra caja.';
+                }
 
                 return [
                     'id' => (int) $row->id,
@@ -418,6 +446,7 @@ class VentaPanelController extends Controller
                     'cliente_id' => $row->cliente_id !== null ? (int) $row->cliente_id : null,
                     'cliente_documento' => $customerRif !== '' ? $customerRif : null,
                     'cliente_nombre' => $customerName !== '' ? $customerName : 'Cliente no disponible',
+                    'cliente_telefono' => $customerPhone !== '' ? $customerPhone : null,
                     'cliente_label' => $customerLabel !== '' ? $customerLabel : 'Cliente no disponible',
                     'documento_numero' => trim((string) ($row->documento_numero ?? '')),
                     'fecha_label' => $row->venta_fecha ? date('d/m/Y h:i A', strtotime((string) $row->venta_fecha)) : null,
@@ -448,6 +477,8 @@ class VentaPanelController extends Controller
                         && !$blockedElsewhere,
                     'can_cancel' => $canCancel,
                     'cancel_block_reason' => $cancelBlockReason,
+                    'can_delete' => $canDelete,
+                    'delete_block_reason' => $deleteBlockReason,
                 ];
             })
             ->values();
@@ -485,6 +516,7 @@ class VentaPanelController extends Controller
         $sucursalId = (int) $validated['sucursal_id'];
         $equipoId = $this->resolveCurrentPosEquipoId($request);
         $lockEnabled = $this->supportsCreditLocks();
+        $hasCustomerPhoneColumn = Schema::hasColumn('clientes', 'telefono');
 
         $query = DB::table('ventas_credito as vc')
             ->join('ventas as v', 'v.id', '=', 'vc.venta_id')
@@ -510,6 +542,11 @@ class VentaPanelController extends Controller
                 'c.rif as cliente_rif',
                 'c.razon_social as cliente_nombre',
             ]);
+        if ($hasCustomerPhoneColumn) {
+            $query->addSelect('c.telefono as cliente_telefono');
+        } else {
+            $query->addSelect(DB::raw('NULL as cliente_telefono'));
+        }
         if ($lockEnabled && Schema::hasTable('pos_equipos')) {
             $query
                 ->leftJoin('pos_equipos as pe', 'pe.id', '=', 'vc.lock_equipo_id')
@@ -542,6 +579,7 @@ class VentaPanelController extends Controller
             : null;
         $customerRif = trim((string) ($row->cliente_rif ?? ''));
         $customerName = trim((string) ($row->cliente_nombre ?? ''));
+        $customerPhone = trim((string) ($row->cliente_telefono ?? ''));
         $customerLabel = trim(implode(' | ', array_values(array_filter([$customerRif, $customerName], static fn ($value): bool => $value !== ''))));
         $lockEquipoId = $lockEnabled && property_exists($row, 'lock_equipo_id') && $row->lock_equipo_id !== null
             ? (int) $row->lock_equipo_id
@@ -565,35 +603,141 @@ class VentaPanelController extends Controller
             && $equipoId > 0
             && $lockEquipoId !== $equipoId;
 
+        $hasUserNameColumn = Schema::hasColumn('users', 'name');
+        $hasUserUsernameColumn = Schema::hasColumn('users', 'username');
+        $hasUserFirstNameColumn = Schema::hasColumn('users', 'first_name');
+        $hasUserLastNameColumn = Schema::hasColumn('users', 'last_name');
+
+        $abonosSelect = [
+            'a.id',
+            'a.monto',
+            'a.moneda',
+            'a.monto_ves',
+            'a.monto_usd_equivalente',
+            'a.referencia',
+            'a.fecha',
+            'a.metodo_pago_id',
+            'mp.nombre as metodo_nombre',
+        ];
+        if ($hasUserNameColumn) {
+            $abonosSelect[] = 'u.name as usuario_nombre';
+        }
+        if ($hasUserUsernameColumn) {
+            $abonosSelect[] = 'u.username as usuario_username';
+        }
+        if ($hasUserFirstNameColumn) {
+            $abonosSelect[] = 'u.first_name as usuario_first_name';
+        }
+        if ($hasUserLastNameColumn) {
+            $abonosSelect[] = 'u.last_name as usuario_last_name';
+        }
+
         $abonos = DB::table('ventas_credito_abonos as a')
             ->leftJoin('metodos_pago as mp', 'mp.id', '=', 'a.metodo_pago_id')
+            ->leftJoin('users as u', 'u.id', '=', 'a.usuario_id')
             ->where('a.venta_credito_id', '=', (int) $row->id)
             ->orderByDesc('a.id')
             ->limit(40)
+            ->get($abonosSelect)
+            ->map(static function (object $entry): array {
+                $usuarioNombre = property_exists($entry, 'usuario_nombre')
+                    ? trim((string) ($entry->usuario_nombre ?? ''))
+                    : '';
+                $usuarioFirstName = property_exists($entry, 'usuario_first_name')
+                    ? trim((string) ($entry->usuario_first_name ?? ''))
+                    : '';
+                $usuarioLastName = property_exists($entry, 'usuario_last_name')
+                    ? trim((string) ($entry->usuario_last_name ?? ''))
+                    : '';
+                $usuarioUsername = property_exists($entry, 'usuario_username')
+                    ? trim((string) ($entry->usuario_username ?? ''))
+                    : '';
+
+                $usuario = $usuarioNombre;
+                if ($usuario === '') {
+                    $usuario = trim(implode(' ', array_values(array_filter([$usuarioFirstName, $usuarioLastName], static fn ($value): bool => $value !== ''))));
+                }
+                if ($usuario === '') {
+                    $usuario = $usuarioUsername;
+                }
+                if ($usuario === '') {
+                    $usuario = 'Sistema';
+                }
+
+                return [
+                    'id' => (int) $entry->id,
+                    'metodo_pago_id' => (int) ($entry->metodo_pago_id ?? 0),
+                    'metodo' => trim((string) ($entry->metodo_nombre ?? 'Metodo')),
+                    'monto' => number_format((float) ($entry->monto ?? 0), 2, '.', ''),
+                    'moneda' => trim((string) ($entry->moneda ?? 'VES')),
+                    'monto_ves' => number_format((float) ($entry->monto_ves ?? 0), 2, '.', ''),
+                    'monto_ves_label' => number_format((float) ($entry->monto_ves ?? 0), 2, ',', '.'),
+                    'monto_usd_equivalente' => number_format((float) ($entry->monto_usd_equivalente ?? 0), 2, '.', ''),
+                    'monto_usd_equivalente_label' => number_format((float) ($entry->monto_usd_equivalente ?? 0), 2, ',', '.'),
+                    'referencia' => $entry->referencia !== null ? trim((string) $entry->referencia) : null,
+                    'fecha' => $entry->fecha ? date('Y-m-d H:i:s', strtotime((string) $entry->fecha)) : null,
+                    'fecha_label' => $entry->fecha ? date('d/m/Y h:i A', strtotime((string) $entry->fecha)) : null,
+                    'usuario' => $usuario,
+                ];
+            })
+            ->values();
+
+        $creditRate = round((float) ($row->tasa_emision_usd_ves ?? 0), 2);
+        $items = DB::table('ventas_detalle as d')
+            ->leftJoin('productos as p', 'p.id', '=', 'd.producto_id')
+            ->leftJoin('servicios as sv', 'sv.id', '=', 'd.servicio_id')
+            ->where('d.venta_id', '=', (int) $row->venta_id)
+            ->orderBy('d.id')
             ->get([
-                'a.id',
-                'a.monto',
-                'a.moneda',
-                'a.monto_ves',
-                'a.monto_usd_equivalente',
-                'a.referencia',
-                'a.fecha',
-                'a.metodo_pago_id',
-                'mp.nombre as metodo_nombre',
+                'd.id',
+                'd.producto_id',
+                'd.servicio_id',
+                'd.sku',
+                'd.descripcion',
+                'd.cantidad',
+                'd.precio_unitario',
+                'd.descuento',
+                'd.total',
+                'p.nombre as producto_nombre',
+                'sv.nombre as servicio_nombre',
             ])
-            ->map(static fn (object $entry): array => [
-                'id' => (int) $entry->id,
-                'metodo_pago_id' => (int) ($entry->metodo_pago_id ?? 0),
-                'metodo' => trim((string) ($entry->metodo_nombre ?? 'Metodo')),
-                'monto' => number_format((float) ($entry->monto ?? 0), 2, '.', ''),
-                'moneda' => trim((string) ($entry->moneda ?? 'VES')),
-                'monto_ves' => number_format((float) ($entry->monto_ves ?? 0), 2, '.', ''),
-                'monto_ves_label' => number_format((float) ($entry->monto_ves ?? 0), 2, ',', '.'),
-                'monto_usd_equivalente' => number_format((float) ($entry->monto_usd_equivalente ?? 0), 2, '.', ''),
-                'monto_usd_equivalente_label' => number_format((float) ($entry->monto_usd_equivalente ?? 0), 2, ',', '.'),
-                'referencia' => $entry->referencia !== null ? trim((string) $entry->referencia) : null,
-                'fecha_label' => $entry->fecha ? date('d/m/Y h:i A', strtotime((string) $entry->fecha)) : null,
-            ])
+            ->map(static function (object $item) use ($creditRate): array {
+                $description = trim((string) ($item->descripcion ?? ''));
+                if ($description === '') {
+                    $description = trim((string) ($item->producto_nombre ?? ''));
+                }
+                if ($description === '') {
+                    $description = trim((string) ($item->servicio_nombre ?? ''));
+                }
+                if ($description === '') {
+                    $description = 'Item sin descripcion';
+                }
+
+                $unitPrice = round((float) ($item->precio_unitario ?? 0), 2);
+                $lineTotal = round((float) ($item->total ?? 0), 2);
+
+                return [
+                    'id' => (int) $item->id,
+                    'tipo_linea' => $item->producto_id !== null
+                        ? self::LINE_TYPE_PRODUCT
+                        : ($item->servicio_id !== null ? self::LINE_TYPE_SERVICE : self::LINE_TYPE_CHARGE),
+                    'item_id' => $item->producto_id !== null
+                        ? (int) $item->producto_id
+                        : ($item->servicio_id !== null ? (int) $item->servicio_id : 0),
+                    'sku' => trim((string) ($item->sku ?? '')),
+                    'descripcion' => $description,
+                    'cantidad' => number_format((float) ($item->cantidad ?? 0), 4, '.', ''),
+                    'cantidad_label' => number_format((float) ($item->cantidad ?? 0), 4, ',', '.'),
+                    'precio_unitario' => number_format($unitPrice, 2, '.', ''),
+                    'precio_unitario_label' => number_format($unitPrice, 2, ',', '.'),
+                    'precio_unitario_usd' => $creditRate > 0 ? number_format(round($unitPrice / $creditRate, 2), 2, '.', '') : null,
+                    'descuento' => number_format((float) ($item->descuento ?? 0), 2, '.', ''),
+                    'descuento_label' => number_format((float) ($item->descuento ?? 0), 2, ',', '.'),
+                    'total' => number_format($lineTotal, 2, '.', ''),
+                    'total_label' => number_format($lineTotal, 2, ',', '.'),
+                    'total_usd' => $creditRate > 0 ? number_format(round($lineTotal / $creditRate, 2), 2, '.', '') : null,
+                ];
+            })
             ->values();
 
         return response()->json([
@@ -605,6 +749,7 @@ class VentaPanelController extends Controller
                 'cliente_id' => $row->cliente_id !== null ? (int) $row->cliente_id : null,
                 'cliente_documento' => $customerRif !== '' ? $customerRif : null,
                 'cliente_nombre' => $customerName !== '' ? $customerName : 'Cliente no disponible',
+                'cliente_telefono' => $customerPhone !== '' ? $customerPhone : null,
                 'cliente_label' => $customerLabel !== '' ? $customerLabel : 'Cliente no disponible',
                 'documento_numero' => trim((string) ($row->documento_numero ?? '')),
                 'estado' => trim((string) ($row->estado ?? self::CREDIT_STATE_OPEN)),
@@ -637,6 +782,8 @@ class VentaPanelController extends Controller
                 'can_abonar' => trim((string) ($row->estado ?? self::CREDIT_STATE_OPEN)) === self::CREDIT_STATE_OPEN
                     && $saldoUsd > 0.009
                     && !$blockedElsewhere,
+                'items_total' => $items->count(),
+                'items' => $items,
                 'abonos' => $abonos,
             ],
         ]);
@@ -671,11 +818,33 @@ class VentaPanelController extends Controller
 
         $validated = $request->validate([
             'sucursal_id' => ['required', 'integer', Rule::exists('sucursales', 'id')],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
         ], [
             'sucursal_id.required' => 'Debes indicar la sucursal para cargar la cuenta.',
             'sucursal_id.exists' => 'La sucursal seleccionada no es valida.',
+            'admin_password.min' => 'La clave de administrador ingresada no es valida.',
         ]);
         $sucursalId = (int) $validated['sucursal_id'];
+        $creditLoadApprovalPayload = [
+            'credito_id' => $credito,
+            'sucursal_id' => $sucursalId,
+            'equipo_id' => $equipoId,
+        ];
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar una clave admin o solicitar aprobacion para cargar la cuenta a credito.',
+            'pos_credit_load_denied',
+            'Intento fallido de carga de cuenta a credito POS sin autorizacion valida.',
+            $creditLoadApprovalPayload,
+            PosAdminApprovalService::ACTION_CREDIT_ACCOUNT_LOAD,
+            $creditLoadApprovalPayload,
+            'credit_account_load:' . $credito
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
+        }
 
         $result = DB::transaction(function () use ($credito, $sucursalId, $equipoId): array {
             $creditRow = DB::table('ventas_credito')
@@ -746,6 +915,7 @@ class VentaPanelController extends Controller
         $showResponse = $this->creditShow($request, $credito);
         $payload = $showResponse->getData(true);
         if (($payload['ok'] ?? false) === true) {
+            $this->consumeApprovalAuthorization($authorization);
             $payload['message'] = 'Cuenta a credito cargada en caja.';
         }
 
@@ -1188,10 +1358,17 @@ class VentaPanelController extends Controller
         $roleNames = $this->resolveRoleNames($user ? (int) $user->id : null);
         $canUsePos = $this->hasAllowedPosRole($roleNames);
 
+        $customerAddressColumn = collect(['direccion_fiscal', 'direccion'])
+            ->first(static fn (string $column): bool => Schema::hasColumn('clientes', $column));
+        $customerColumns = ['id', 'rif', 'razon_social', 'tipo', 'activo', 'email', 'telefono'];
+        if ($customerAddressColumn !== null) {
+            $customerColumns[] = $customerAddressColumn . ' as direccion_fiscal';
+        }
+
         $clientes = DB::table('clientes')
             ->orderByDesc('activo')
             ->orderBy('razon_social')
-            ->get(['id', 'rif', 'razon_social', 'tipo', 'activo', 'email', 'telefono'])
+            ->get($customerColumns)
             ->map(static fn ($row): array => [
                 'id' => (int) $row->id,
                 'rif' => trim((string) $row->rif),
@@ -1200,6 +1377,9 @@ class VentaPanelController extends Controller
                 'activo' => (bool) $row->activo,
                 'email' => $row->email !== null ? trim((string) $row->email) : null,
                 'telefono' => $row->telefono !== null ? trim((string) $row->telefono) : null,
+                'direccion_fiscal' => isset($row->direccion_fiscal) && trim((string) $row->direccion_fiscal) !== ''
+                    ? trim((string) $row->direccion_fiscal)
+                    : null,
                 'label' => trim((string) $row->rif) . ' | ' . trim((string) $row->razon_social),
             ])
             ->values();
@@ -1216,6 +1396,53 @@ class VentaPanelController extends Controller
                 'label' => trim((string) $row->codigo) . ' | ' . trim((string) $row->nombre),
             ])
             ->values();
+        $defaultBranchId = $user && isset($user->sucursal_id) && $user->sucursal_id !== null
+            ? (int) $user->sucursal_id
+            : null;
+        $almacenes = collect();
+        if (Schema::hasTable('almacenes') && Schema::hasTable('sucursales')) {
+            $almacenes = DB::table('almacenes as a')
+                ->join('sucursales as su', 'su.id', '=', 'a.sucursal_id')
+                ->orderByDesc('a.activo')
+                ->orderBy('su.nombre')
+                ->orderBy('a.nombre')
+                ->get([
+                    'a.id',
+                    'a.sucursal_id',
+                    'a.codigo',
+                    'a.nombre',
+                    'a.activo',
+                    'su.codigo as sucursal_codigo',
+                    'su.nombre as sucursal_nombre',
+                ])
+                ->filter(static fn ($row): bool => (bool) ($row->activo ?? false))
+                ->map(static fn ($row): array => [
+                    'id' => (int) $row->id,
+                    'sucursal_id' => (int) ($row->sucursal_id ?? 0),
+                    'codigo' => trim((string) $row->codigo),
+                    'nombre' => trim((string) $row->nombre),
+                    'activo' => (bool) $row->activo,
+                    'sucursal_codigo' => trim((string) ($row->sucursal_codigo ?? '')),
+                    'sucursal_nombre' => trim((string) ($row->sucursal_nombre ?? '')),
+                    'label' => trim((string) $row->codigo) . ' | ' . trim((string) $row->nombre) . ' (' . trim((string) ($row->sucursal_codigo ?? '')) . ')',
+                ])
+                ->values();
+        }
+        $defaultAlmacenId = null;
+        if ($almacenes->isNotEmpty()) {
+            if ($defaultBranchId !== null && $defaultBranchId > 0) {
+                $branchWarehouse = $almacenes->first(static fn (array $row): bool => (int) ($row['sucursal_id'] ?? 0) === $defaultBranchId);
+                if (is_array($branchWarehouse)) {
+                    $defaultAlmacenId = (int) ($branchWarehouse['id'] ?? 0);
+                }
+            }
+            if (($defaultAlmacenId ?? 0) <= 0) {
+                $firstWarehouse = $almacenes->first();
+                if (is_array($firstWarehouse)) {
+                    $defaultAlmacenId = (int) ($firstWarehouse['id'] ?? 0);
+                }
+            }
+        }
 
         $categoriasProducto = DB::table('producto_categorias')
             ->where('activo', '=', 1)
@@ -1537,7 +1764,7 @@ class VentaPanelController extends Controller
             })
             ->values();
 
-        $isAdminUser = $this->hasAdminRole($roleNames);
+        $isAdminUser = $this->hasStrictAdminRole($roleNames);
         $tasasAlertas = [
             'total' => $tasas->count(),
             'vencidas' => $tasas->where('esta_vencida', true)->count(),
@@ -1556,6 +1783,7 @@ class VentaPanelController extends Controller
             'servicios' => $servicios,
             'metodos_pago' => $metodosPago,
             'categorias_producto' => $categoriasProducto,
+            'almacenes' => $almacenes,
             'unidades_producto' => collect(ProductUnitCatalog::all())->map(static fn (array $row): array => [
                 'code' => $row['code'],
                 'label' => $row['label'],
@@ -1564,15 +1792,19 @@ class VentaPanelController extends Controller
             'tasas' => $tasas,
             'tasas_alertas' => $tasasAlertas,
             'monedas' => collect(['VES', 'USD', 'EUR', 'USDT'])->map(static fn (string $c): array => ['code' => $c, 'label' => $c])->values(),
-            'default_sucursal_id' => $user && isset($user->sucursal_id) && $user->sucursal_id !== null
-                ? (int) $user->sucursal_id
-                : null,
+            'default_sucursal_id' => $defaultBranchId,
+            'default_almacen_id' => $defaultAlmacenId,
             'role_names' => $roleNames,
             'can_use_pos' => $canUsePos,
             'secure_exit' => [
                 'combo' => self::POS_SECURE_EXIT_COMBO,
                 'admin_direct' => $isAdminUser,
                 'requires_admin_password' => !$isAdminUser,
+            ],
+            'strict_admin_access' => $isAdminUser,
+            'pos_admin_approvals' => [
+                'available' => $this->posAdminApprovals->storageAvailable(),
+                'supported_actions' => $this->posAdminApprovals->supportedActions(),
             ],
             'reserva_scope_token' => $reservationScopeToken,
             'reservas_enabled' => Schema::hasTable('stock_reservas'),
@@ -2075,69 +2307,30 @@ class VentaPanelController extends Controller
         }
 
         $validated = $request->validate([
-            'admin_password' => ['required', 'string', 'min:6', 'max:120'],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
         ], [
-            'admin_password.required' => 'Debes ingresar la clave de administrador para eliminar el borrador.',
             'admin_password.min' => 'La clave de administrador ingresada no es valida.',
         ]);
-
-        $roleNames = $this->resolveRoleNames((int) $user->id);
-        $isCurrentUserAdmin = $this->hasAdminRole($roleNames);
-        $adminUser = $this->resolveAdminUserByPassword((string) $validated['admin_password']);
-        if ($adminUser === null) {
-            if ($isCurrentUserAdmin) {
-                $this->writePosSecurityAudit(
-                    $request,
-                    'pos_draft_delete_denied',
-                    'Intento fallido de eliminacion de borrador por clave admin invalida (usuario admin autenticado).',
-                    [
-                        'sale_id' => $venta,
-                        'admin_user' => true,
-                    ]
-                );
-
-                return response()->json([
-                    'ok' => false,
-                    'message' => 'Clave admin incorrecta.',
-                ], 422);
-            }
-
-            $attemptState = $this->registerSecureExitFailedAttempt((int) $user->id);
-            $this->writePosSecurityAudit(
-                $request,
-                'pos_draft_delete_denied',
-                'Intento fallido de eliminacion de borrador por clave admin invalida.',
-                [
-                    'sale_id' => $venta,
-                    'attempts' => $attemptState['attempts'],
-                    'remaining_attempts' => $attemptState['remaining_attempts'],
-                    'deactivated' => $attemptState['deactivated'],
-                ]
-            );
-
-            if ($attemptState['deactivated']) {
-                Auth::guard('web')->logout();
-                $request->session()->invalidate();
-                $request->session()->regenerateToken();
-
-                return response()->json([
-                    'ok' => false,
-                    'deactivated' => true,
-                    'force_logout' => true,
-                    'message' => 'Clave admin incorrecta. Tu usuario fue inactivado por seguridad.',
-                    'redirect_url' => route('login'),
-                ], 423);
-            }
-
-            return response()->json([
-                'ok' => false,
-                'deactivated' => false,
-                'remaining_attempts' => $attemptState['remaining_attempts'],
-                'message' => 'Clave admin incorrecta. Intentos restantes: ' . $attemptState['remaining_attempts'] . '.',
-            ], 422);
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar una clave admin o solicitar aprobacion para eliminar el borrador.',
+            'pos_draft_delete_denied',
+            'Intento fallido de eliminacion de borrador POS sin autorizacion valida.',
+            [
+                'sale_id' => $venta,
+            ],
+            PosAdminApprovalService::ACTION_DRAFT_DELETE,
+            [
+                'sale_id' => $venta,
+                'target_type' => 'draft',
+            ],
+            'draft_delete:' . $venta
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
         }
-
-        $this->clearSecureExitFailedAttempts((int) $user->id);
         $equipoId = $this->resolveCurrentPosEquipoId($request);
 
         try {
@@ -2183,9 +2376,10 @@ class VentaPanelController extends Controller
             'Borrador eliminado en POS con validacion de clave admin.',
             [
                 'sale_id' => $venta,
-                'authorized_by_admin_user_id' => (int) ($adminUser['id'] ?? 0),
+                'authorized_by_admin_user_id' => (int) ($authorization['authorized_by_admin_user_id'] ?? 0),
             ]
         );
+        $this->consumeApprovalAuthorization($authorization);
 
         return response()->json([
             'ok' => true,
@@ -2253,6 +2447,7 @@ class VentaPanelController extends Controller
         $validated = $request->validate([
             'destino_equipo_id' => ['required', 'integer', 'min:1', Rule::exists('pos_equipos', 'id')],
             'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
         ], [
             'destino_equipo_id.required' => 'Debes seleccionar el equipo destino para transferir el borrador.',
             'destino_equipo_id.exists' => 'El equipo destino seleccionado no existe.',
@@ -2321,58 +2516,25 @@ class VentaPanelController extends Controller
             ], 422);
         }
 
-        $roleNames = $this->resolveRoleNames((int) $user->id);
-        $isCurrentUserAdmin = $this->hasAdminRole($roleNames);
-        $authorizedByAdminUserId = (int) $user->id;
-        if (!$isCurrentUserAdmin) {
-            $adminPassword = trim((string) ($validated['admin_password'] ?? ''));
-            if ($adminPassword === '') {
-                return response()->json([
-                    'ok' => false,
-                    'message' => 'Debes ingresar la clave de administrador para transferir este borrador.',
-                ], 422);
-            }
-
-            $adminUser = $this->resolveAdminUserByPassword($adminPassword);
-            if ($adminUser === null) {
-                $attemptState = $this->registerSecureExitFailedAttempt((int) $user->id);
-                $this->writePosSecurityAudit(
-                    $request,
-                    'pos_draft_transfer_denied',
-                    'Intento fallido de transferencia de borrador por clave admin invalida.',
-                    [
-                        'sale_id' => $venta,
-                        'destino_equipo_id' => $destinoEquipoId,
-                        'attempts' => $attemptState['attempts'],
-                        'remaining_attempts' => $attemptState['remaining_attempts'],
-                        'deactivated' => $attemptState['deactivated'],
-                    ]
-                );
-
-                if ($attemptState['deactivated']) {
-                    Auth::guard('web')->logout();
-                    $request->session()->invalidate();
-                    $request->session()->regenerateToken();
-
-                    return response()->json([
-                        'ok' => false,
-                        'deactivated' => true,
-                        'force_logout' => true,
-                        'message' => 'Clave admin incorrecta. Tu usuario fue inactivado por seguridad.',
-                        'redirect_url' => route('login'),
-                    ], 423);
-                }
-
-                return response()->json([
-                    'ok' => false,
-                    'deactivated' => false,
-                    'remaining_attempts' => $attemptState['remaining_attempts'],
-                    'message' => 'Clave admin incorrecta. Intentos restantes: ' . $attemptState['remaining_attempts'] . '.',
-                ], 422);
-            }
-
-            $this->clearSecureExitFailedAttempts((int) $user->id);
-            $authorizedByAdminUserId = (int) ($adminUser['id'] ?? 0);
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar una clave admin o solicitar aprobacion para transferir este borrador.',
+            'pos_draft_transfer_denied',
+            'Intento fallido de transferencia de borrador POS sin autorizacion valida.',
+            [
+                'sale_id' => $venta,
+                'destino_equipo_id' => $destinoEquipoId,
+            ],
+            PosAdminApprovalService::ACTION_DRAFT_TRANSFER,
+            [
+                'sale_id' => $venta,
+                'destino_equipo_id' => $destinoEquipoId,
+            ],
+            'draft_transfer:' . $venta
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
         }
 
         try {
@@ -2427,9 +2589,10 @@ class VentaPanelController extends Controller
                 'sale_id' => $venta,
                 'destino_equipo_id' => $destinoEquipoId,
                 'source_equipo_id' => $equipoId,
-                'authorized_by_admin_user_id' => $authorizedByAdminUserId,
+                'authorized_by_admin_user_id' => (int) ($authorization['authorized_by_admin_user_id'] ?? 0),
             ]
         );
+        $this->consumeApprovalAuthorization($authorization);
 
         $destinoLabel = trim((string) ($destino->codigo ?? '')) . ' | ' . trim((string) ($destino->nombre ?? ''));
 
@@ -2472,32 +2635,63 @@ class VentaPanelController extends Controller
                 'igtf' => number_format($payload['totals']['igtf'], 2, '.', ''),
                 'total' => number_format($payload['totals']['total'], 2, '.', ''),
                 'moneda' => $payload['moneda'],
-                'tasa_id' => $payload['tasa_id'],
+                'tasa_id' => null,
                 'estado' => 'borrador',
                 'created_at' => now(),
                 'updated_at' => now(),
             ];
             if (Schema::hasColumn('ventas', 'tasa_valor_aplicada')) {
-                $saleData['tasa_valor_aplicada'] = number_format((float) $payload['tasa_valor_aplicada'], 2, '.', '');
+                $saleData['tasa_valor_aplicada'] = null;
+            }
+            if (Schema::hasColumn('ventas', 'subtotal_usd')) {
+                $saleData['subtotal_usd'] = number_format((float) ($payload['totals']['subtotal_usd'] ?? 0), 2, '.', '');
+            }
+            if (Schema::hasColumn('ventas', 'iva_usd')) {
+                $saleData['iva_usd'] = number_format((float) ($payload['totals']['iva_usd'] ?? 0), 2, '.', '');
+            }
+            if (Schema::hasColumn('ventas', 'igtf_usd')) {
+                $saleData['igtf_usd'] = number_format((float) ($payload['totals']['igtf_usd'] ?? 0), 2, '.', '');
+            }
+            if (Schema::hasColumn('ventas', 'total_usd')) {
+                $saleData['total_usd'] = number_format((float) ($payload['totals']['total_usd'] ?? 0), 2, '.', '');
             }
             if ($equipoId !== null && Schema::hasColumn('ventas', 'equipo_id')) {
                 $saleData['equipo_id'] = $equipoId;
             }
             $saleId = (int) DB::table('ventas')->insertGetId($saleData);
 
-            $rows = collect($payload['items'])->map(static fn (array $item): array => [
-                'venta_id' => $saleId,
-                'producto_id' => $item['tipo_linea'] === 'producto' ? $item['item_id'] : null,
-                'servicio_id' => $item['tipo_linea'] === 'servicio' ? $item['item_id'] : null,
-                'sku' => $item['sku'],
-                'descripcion' => $item['descripcion'],
-                'cantidad' => number_format($item['cantidad'], 4, '.', ''),
-                'precio_unitario' => number_format($item['precio_unitario'], 2, '.', ''),
-                'descuento' => number_format($item['descuento'], 2, '.', ''),
-                'impuesto_id' => $item['impuesto_id'],
-                'total' => number_format($item['total'], 2, '.', ''),
-                'created_at' => now(),
-            ])->values()->all();
+            $rows = collect($payload['items'])->map(function (array $item) use ($saleId): array {
+                $row = [
+                    'venta_id' => $saleId,
+                    'producto_id' => $item['tipo_linea'] === 'producto' ? $item['item_id'] : null,
+                    'servicio_id' => $item['tipo_linea'] === 'servicio' ? $item['item_id'] : null,
+                    'sku' => $item['sku'],
+                    'descripcion' => $item['descripcion'],
+                    'cantidad' => number_format($item['cantidad'], 4, '.', ''),
+                    'precio_unitario' => number_format($item['precio_unitario'], 4, '.', ''),
+                    'descuento' => number_format($item['descuento'], 2, '.', ''),
+                    'impuesto_id' => $item['impuesto_id'],
+                    'total' => number_format($item['total'], 2, '.', ''),
+                    'created_at' => now(),
+                ];
+                if (Schema::hasColumn('ventas_detalle', 'precio_unitario_base')) {
+                    $row['precio_unitario_base'] = number_format((float) ($item['precio_unitario_base'] ?? 0), 4, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'moneda_base')) {
+                    $row['moneda_base'] = $this->normalizeCurrency((string) ($item['base_currency'] ?? 'VES'));
+                }
+                if (Schema::hasColumn('ventas_detalle', 'precio_unitario_usd')) {
+                    $row['precio_unitario_usd'] = number_format((float) ($item['precio_unitario_usd'] ?? 0), 4, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'descuento_usd')) {
+                    $row['descuento_usd'] = number_format((float) ($item['descuento_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'total_usd')) {
+                    $row['total_usd'] = number_format((float) ($item['total_usd'] ?? 0), 2, '.', '');
+                }
+
+                return $row;
+            })->values()->all();
             DB::table('ventas_detalle')->insert($rows);
 
             if ($scopeToken !== null && Schema::hasTable('stock_reservas')) {
@@ -2588,16 +2782,28 @@ class VentaPanelController extends Controller
                     'documento_numero' => $payload['documento_numero'],
                     'tipo_documento' => $payload['tipo_documento'],
                     'fecha' => $payload['fecha'],
-                    'subtotal' => number_format($payload['totals']['subtotal'], 2, '.', ''),
-                    'iva' => number_format($payload['totals']['iva'], 2, '.', ''),
-                    'igtf' => number_format($payload['totals']['igtf'], 2, '.', ''),
-                    'total' => number_format($payload['totals']['total'], 2, '.', ''),
-                    'moneda' => $payload['moneda'],
-                    'tasa_id' => $payload['tasa_id'],
-                    'updated_at' => now(),
+                'subtotal' => number_format($payload['totals']['subtotal'], 2, '.', ''),
+                'iva' => number_format($payload['totals']['iva'], 2, '.', ''),
+                'igtf' => number_format($payload['totals']['igtf'], 2, '.', ''),
+                'total' => number_format($payload['totals']['total'], 2, '.', ''),
+                'moneda' => $payload['moneda'],
+                'tasa_id' => null,
+                'updated_at' => now(),
                 ];
             if (Schema::hasColumn('ventas', 'tasa_valor_aplicada')) {
-                $saleUpdateData['tasa_valor_aplicada'] = number_format((float) $payload['tasa_valor_aplicada'], 2, '.', '');
+                $saleUpdateData['tasa_valor_aplicada'] = null;
+            }
+            if (Schema::hasColumn('ventas', 'subtotal_usd')) {
+                $saleUpdateData['subtotal_usd'] = number_format((float) ($payload['totals']['subtotal_usd'] ?? 0), 2, '.', '');
+            }
+            if (Schema::hasColumn('ventas', 'iva_usd')) {
+                $saleUpdateData['iva_usd'] = number_format((float) ($payload['totals']['iva_usd'] ?? 0), 2, '.', '');
+            }
+            if (Schema::hasColumn('ventas', 'igtf_usd')) {
+                $saleUpdateData['igtf_usd'] = number_format((float) ($payload['totals']['igtf_usd'] ?? 0), 2, '.', '');
+            }
+            if (Schema::hasColumn('ventas', 'total_usd')) {
+                $saleUpdateData['total_usd'] = number_format((float) ($payload['totals']['total_usd'] ?? 0), 2, '.', '');
             }
             if ($equipoId !== null && Schema::hasColumn('ventas', 'equipo_id')) {
                 $saleUpdateData['equipo_id'] = $equipoId;
@@ -2605,19 +2811,38 @@ class VentaPanelController extends Controller
             $saleUpdateQuery->update($saleUpdateData);
 
             DB::table('ventas_detalle')->where('venta_id', '=', $venta)->delete();
-            $rows = collect($payload['items'])->map(static fn (array $item): array => [
-                'venta_id' => $venta,
-                'producto_id' => $item['tipo_linea'] === 'producto' ? $item['item_id'] : null,
-                'servicio_id' => $item['tipo_linea'] === 'servicio' ? $item['item_id'] : null,
-                'sku' => $item['sku'],
-                'descripcion' => $item['descripcion'],
-                'cantidad' => number_format($item['cantidad'], 4, '.', ''),
-                'precio_unitario' => number_format($item['precio_unitario'], 2, '.', ''),
-                'descuento' => number_format($item['descuento'], 2, '.', ''),
-                'impuesto_id' => $item['impuesto_id'],
-                'total' => number_format($item['total'], 2, '.', ''),
-                'created_at' => now(),
-            ])->values()->all();
+            $rows = collect($payload['items'])->map(function (array $item) use ($venta): array {
+                $row = [
+                    'venta_id' => $venta,
+                    'producto_id' => $item['tipo_linea'] === 'producto' ? $item['item_id'] : null,
+                    'servicio_id' => $item['tipo_linea'] === 'servicio' ? $item['item_id'] : null,
+                    'sku' => $item['sku'],
+                    'descripcion' => $item['descripcion'],
+                    'cantidad' => number_format($item['cantidad'], 4, '.', ''),
+                    'precio_unitario' => number_format($item['precio_unitario'], 4, '.', ''),
+                    'descuento' => number_format($item['descuento'], 2, '.', ''),
+                    'impuesto_id' => $item['impuesto_id'],
+                    'total' => number_format($item['total'], 2, '.', ''),
+                    'created_at' => now(),
+                ];
+                if (Schema::hasColumn('ventas_detalle', 'precio_unitario_base')) {
+                    $row['precio_unitario_base'] = number_format((float) ($item['precio_unitario_base'] ?? 0), 4, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'moneda_base')) {
+                    $row['moneda_base'] = $this->normalizeCurrency((string) ($item['base_currency'] ?? 'VES'));
+                }
+                if (Schema::hasColumn('ventas_detalle', 'precio_unitario_usd')) {
+                    $row['precio_unitario_usd'] = number_format((float) ($item['precio_unitario_usd'] ?? 0), 4, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'descuento_usd')) {
+                    $row['descuento_usd'] = number_format((float) ($item['descuento_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'total_usd')) {
+                    $row['total_usd'] = number_format((float) ($item['total_usd'] ?? 0), 2, '.', '');
+                }
+
+                return $row;
+            })->values()->all();
             DB::table('ventas_detalle')->insert($rows);
 
             if ($scopeToken !== null && Schema::hasTable('stock_reservas')) {
@@ -2850,7 +3075,57 @@ class VentaPanelController extends Controller
         }
 
         $payload = $this->validatePayload($request);
+        $fallbackWebCartId = null;
+        if ($equipoId !== null && $equipoId > 0) {
+            $fallbackWebCartId = $this->tiendaOnlineCartService->resolveCartIdForFinalize(
+                (int) ($payload['sucursal_id'] ?? 0),
+                (int) $equipoId,
+                $scopeToken
+            );
+            if (($webCartId === null || $webCartId <= 0) && $fallbackWebCartId !== null && $fallbackWebCartId > 0) {
+                $webCartId = $fallbackWebCartId;
+            }
+        }
         $reservationMap = $this->extractProductReservationMap($payload['items']);
+        $creditAuthorization = null;
+        if ($paymentMode === self::PAYMENT_MODE_CREDIT) {
+            $creditApprovalPayload = [
+                'venta_id' => $draftId,
+                'carrito_web_id' => $webCartId,
+                'sucursal_id' => (int) ($payload['sucursal_id'] ?? 0),
+                'cliente_id' => (int) ($payload['cliente_id'] ?? 0),
+                'documento_numero' => trim((string) ($payload['documento_numero'] ?? '')),
+                'tipo_documento' => trim((string) ($payload['tipo_documento'] ?? '')),
+                'total' => number_format((float) ($payload['totals']['total'] ?? 0), 2, '.', ''),
+                'subtotal' => number_format((float) ($payload['totals']['subtotal'] ?? 0), 2, '.', ''),
+                'igtf' => number_format((float) ($payload['totals']['igtf'] ?? 0), 2, '.', ''),
+                'items' => collect($payload['items'])->map(static function (array $item): array {
+                    return [
+                        'tipo_linea' => trim((string) ($item['tipo_linea'] ?? '')),
+                        'item_id' => (int) ($item['item_id'] ?? 0),
+                        'cantidad' => number_format((float) ($item['cantidad'] ?? 0), 4, '.', ''),
+                        'precio_unitario' => number_format((float) ($item['precio_unitario'] ?? 0), 2, '.', ''),
+                    ];
+                })->values()->all(),
+            ];
+            $creditAuthorization = $this->authorizePosPrivilegedMutation(
+                $request,
+                trim((string) $request->input('admin_password', '')),
+                'Debes ingresar una clave admin o solicitar aprobacion para registrar una venta a credito.',
+                'pos_credit_sale_denied',
+                'Intento fallido de venta a credito en POS sin autorizacion valida.',
+                [
+                    'venta_id' => $draftId,
+                    'cliente_id' => (int) ($payload['cliente_id'] ?? 0),
+                ],
+                PosAdminApprovalService::ACTION_PAYMENT_MODE_CREDIT,
+                $creditApprovalPayload,
+                'payment_mode_credit:' . (string) ($draftId ?? ('live:' . $scopeToken))
+            );
+            if ($creditAuthorization instanceof JsonResponse) {
+                return $creditAuthorization;
+            }
+        }
         $movements = $this->normalizeSaleMovementsByMode(
             $request,
             $payload['totals']['total'],
@@ -2910,6 +3185,18 @@ class VentaPanelController extends Controller
                 if (Schema::hasColumn('ventas', 'tasa_valor_aplicada')) {
                     $saleData['tasa_valor_aplicada'] = number_format((float) $payload['tasa_valor_aplicada'], 2, '.', '');
                 }
+                if (Schema::hasColumn('ventas', 'subtotal_usd')) {
+                    $saleData['subtotal_usd'] = number_format((float) ($payload['totals']['subtotal_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas', 'iva_usd')) {
+                    $saleData['iva_usd'] = number_format((float) ($payload['totals']['iva_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas', 'igtf_usd')) {
+                    $saleData['igtf_usd'] = number_format((float) ($payload['totals']['igtf_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas', 'total_usd')) {
+                    $saleData['total_usd'] = number_format((float) ($payload['totals']['total_usd'] ?? 0), 2, '.', '');
+                }
                 if ($equipoId !== null && Schema::hasColumn('ventas', 'equipo_id')) {
                     $saleData['equipo_id'] = $equipoId;
                 }
@@ -2943,6 +3230,18 @@ class VentaPanelController extends Controller
                 if (Schema::hasColumn('ventas', 'tasa_valor_aplicada')) {
                     $saleUpdateData['tasa_valor_aplicada'] = number_format((float) $payload['tasa_valor_aplicada'], 2, '.', '');
                 }
+                if (Schema::hasColumn('ventas', 'subtotal_usd')) {
+                    $saleUpdateData['subtotal_usd'] = number_format((float) ($payload['totals']['subtotal_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas', 'iva_usd')) {
+                    $saleUpdateData['iva_usd'] = number_format((float) ($payload['totals']['iva_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas', 'igtf_usd')) {
+                    $saleUpdateData['igtf_usd'] = number_format((float) ($payload['totals']['igtf_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas', 'total_usd')) {
+                    $saleUpdateData['total_usd'] = number_format((float) ($payload['totals']['total_usd'] ?? 0), 2, '.', '');
+                }
                 if ($equipoId !== null && Schema::hasColumn('ventas', 'equipo_id')) {
                     $saleUpdateData['equipo_id'] = $equipoId;
                 }
@@ -2954,19 +3253,38 @@ class VentaPanelController extends Controller
                 DB::table('pagos')->where('venta_id', '=', $saleId)->delete();
             }
 
-            $rows = collect($payload['items'])->map(static fn (array $item): array => [
-                'venta_id' => $saleId,
-                'producto_id' => $item['tipo_linea'] === 'producto' ? $item['item_id'] : null,
-                'servicio_id' => $item['tipo_linea'] === 'servicio' ? $item['item_id'] : null,
-                'sku' => $item['sku'],
-                'descripcion' => $item['descripcion'],
-                'cantidad' => number_format($item['cantidad'], 4, '.', ''),
-                'precio_unitario' => number_format($item['precio_unitario'], 2, '.', ''),
-                'descuento' => number_format($item['descuento'], 2, '.', ''),
-                'impuesto_id' => $item['impuesto_id'],
-                'total' => number_format($item['total'], 2, '.', ''),
-                'created_at' => now(),
-            ])->values()->all();
+            $rows = collect($payload['items'])->map(function (array $item) use ($saleId): array {
+                $row = [
+                    'venta_id' => $saleId,
+                    'producto_id' => $item['tipo_linea'] === 'producto' ? $item['item_id'] : null,
+                    'servicio_id' => $item['tipo_linea'] === 'servicio' ? $item['item_id'] : null,
+                    'sku' => $item['sku'],
+                    'descripcion' => $item['descripcion'],
+                    'cantidad' => number_format($item['cantidad'], 4, '.', ''),
+                    'precio_unitario' => number_format($item['precio_unitario'], 4, '.', ''),
+                    'descuento' => number_format($item['descuento'], 2, '.', ''),
+                    'impuesto_id' => $item['impuesto_id'],
+                    'total' => number_format($item['total'], 2, '.', ''),
+                    'created_at' => now(),
+                ];
+                if (Schema::hasColumn('ventas_detalle', 'precio_unitario_base')) {
+                    $row['precio_unitario_base'] = number_format((float) ($item['precio_unitario_base'] ?? 0), 4, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'moneda_base')) {
+                    $row['moneda_base'] = $this->normalizeCurrency((string) ($item['base_currency'] ?? 'VES'));
+                }
+                if (Schema::hasColumn('ventas_detalle', 'precio_unitario_usd')) {
+                    $row['precio_unitario_usd'] = number_format((float) ($item['precio_unitario_usd'] ?? 0), 4, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'descuento_usd')) {
+                    $row['descuento_usd'] = number_format((float) ($item['descuento_usd'] ?? 0), 2, '.', '');
+                }
+                if (Schema::hasColumn('ventas_detalle', 'total_usd')) {
+                    $row['total_usd'] = number_format((float) ($item['total_usd'] ?? 0), 2, '.', '');
+                }
+
+                return $row;
+            })->values()->all();
             DB::table('ventas_detalle')->insert($rows);
 
             $paymentRows = collect($movements['rows'])->map(function (array $payment) use (
@@ -3110,6 +3428,10 @@ class VentaPanelController extends Controller
                     $draftId !== null ? 'draft' : 'pos_live',
                     $equipoId
                 );
+                $this->consumePhysicalStockForSale(
+                    $reservationMap,
+                    isset($payload['sucursal_id']) ? (int) $payload['sucursal_id'] : null
+                );
                 $this->consumeSaleReservations($draftId !== null ? $saleId : null, $scopeToken, array_keys($reservationMap));
             }
             if ($draftId !== null) {
@@ -3122,6 +3444,22 @@ class VentaPanelController extends Controller
                     (int) $equipoId,
                     $saleId
                 );
+                if (
+                    !($consume['ok'] ?? false)
+                    && $fallbackWebCartId !== null
+                    && $fallbackWebCartId > 0
+                    && $fallbackWebCartId !== $webCartId
+                ) {
+                    $consume = $this->tiendaOnlineCartService->consumeCartForSale(
+                        $fallbackWebCartId,
+                        (int) $payload['sucursal_id'],
+                        (int) $equipoId,
+                        $saleId
+                    );
+                    if ($consume['ok'] ?? false) {
+                        $webCartId = $fallbackWebCartId;
+                    }
+                }
                 if (!($consume['ok'] ?? false)) {
                     DB::rollBack();
 
@@ -3157,6 +3495,19 @@ class VentaPanelController extends Controller
             $this->writeAudit($request, 'insert', $saleId, null, $after, 'Registro y emision de venta desde panel POS.');
         } else {
             $this->writeAudit($request, 'update', $saleId, $before, $after, 'Cobro y emision de venta desde borrador en panel POS.');
+        }
+        if (is_array($creditAuthorization)) {
+            $this->consumeApprovalAuthorization($creditAuthorization);
+            $this->writePosSecurityAudit(
+                $request,
+                'pos_credit_sale_authorized',
+                'Venta a credito emitida en POS con autorizacion administrativa.',
+                [
+                    'sale_id' => $saleId,
+                    'authorized_by_admin_user_id' => (int) ($creditAuthorization['authorized_by_admin_user_id'] ?? 0),
+                    'authorization_source' => (string) ($creditAuthorization['authorization_source'] ?? 'unknown'),
+                ]
+            );
         }
         $cash = $this->registerCashSale(
             $request,
@@ -3353,9 +3704,459 @@ class VentaPanelController extends Controller
                 'razon_social' => $businessName,
                 'tipo' => $type,
                 'activo' => $active,
+                'email' => $email,
+                'telefono' => $phone,
+                'direccion_fiscal' => $address,
                 'label' => $rif . ' | ' . $businessName,
             ],
         ], 201);
+    }
+
+    public function updateCustomer(Request $request, int $cliente): JsonResponse
+    {
+        if (($forbidden = $this->guardPosAccess($request)) !== null) {
+            return $forbidden;
+        }
+
+        $customerId = max(0, $cliente);
+        if ($customerId <= 0) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Cliente invalido para actualizar.',
+            ], 422);
+        }
+
+        $current = DB::table('clientes')
+            ->where('id', '=', $customerId)
+            ->select([
+                'id',
+                'rif',
+                'razon_social',
+                'email',
+                'telefono',
+                'direccion_fiscal',
+                'tipo',
+                'limite_credito',
+                'sucursal_id',
+                'activo',
+            ])
+            ->first();
+
+        if (!$current) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'El cliente solicitado no existe.',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'rif' => ['required', 'string', 'max:20', Rule::unique('clientes', 'rif')->ignore($customerId)],
+            'razon_social' => ['required', 'string', 'max:150'],
+            'email' => ['nullable', 'email', 'max:150'],
+            'telefono' => ['nullable', 'string', 'max:50'],
+            'direccion_fiscal' => ['nullable', 'string', 'max:255'],
+            'tipo' => ['nullable', 'string', Rule::in(['final', 'empresa', 'gobierno'])],
+            'limite_credito' => ['nullable', 'numeric', 'min:0'],
+            'sucursal_id' => ['nullable', 'integer', Rule::exists('sucursales', 'id')],
+            'activo' => ['nullable', 'boolean'],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
+        ], [
+            'rif.required' => 'Debes indicar el RIF o documento fiscal.',
+            'rif.unique' => 'Ese RIF ya esta registrado.',
+            'razon_social.required' => 'Debes indicar el nombre o razon social.',
+        ]);
+
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar la clave de administrador para editar clientes desde POS.',
+            'pos_customer_edit_denied',
+            'Intento fallido de edicion de cliente en POS por clave admin invalida.',
+            [
+                'cliente_id' => $customerId,
+                'rif' => trim((string) ($validated['rif'] ?? '')),
+            ],
+            PosAdminApprovalService::ACTION_CUSTOMER_EDIT,
+            [
+                'customer_id' => $customerId,
+            ],
+            'customer_edit:' . $customerId
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
+        }
+
+        $rif = Str::upper(trim((string) $validated['rif']));
+        $businessName = trim((string) $validated['razon_social']);
+        $email = isset($validated['email']) && trim((string) $validated['email']) !== ''
+            ? Str::lower(trim((string) $validated['email']))
+            : null;
+        $phone = isset($validated['telefono']) && trim((string) $validated['telefono']) !== ''
+            ? trim((string) $validated['telefono'])
+            : null;
+        $address = isset($validated['direccion_fiscal']) && trim((string) $validated['direccion_fiscal']) !== ''
+            ? trim((string) $validated['direccion_fiscal'])
+            : null;
+        $type = isset($validated['tipo']) && trim((string) $validated['tipo']) !== ''
+            ? trim((string) $validated['tipo'])
+            : trim((string) ($current->tipo ?? 'final'));
+        if ($type === '') {
+            $type = 'final';
+        }
+        $creditLimit = array_key_exists('limite_credito', $validated) && trim((string) $validated['limite_credito']) !== ''
+            ? round((float) $validated['limite_credito'], 2)
+            : round((float) ($current->limite_credito ?? 0), 2);
+        $branchId = array_key_exists('sucursal_id', $validated) && trim((string) $validated['sucursal_id']) !== ''
+            ? (int) $validated['sucursal_id']
+            : (isset($current->sucursal_id) ? (int) $current->sucursal_id : null);
+        $active = array_key_exists('activo', $validated)
+            ? (bool) $validated['activo']
+            : (bool) ($current->activo ?? true);
+
+        try {
+            DB::table('clientes')
+                ->where('id', '=', $customerId)
+                ->update([
+                    'rif' => $rif,
+                    'razon_social' => $businessName,
+                    'email' => $email,
+                    'telefono' => $phone,
+                    'direccion_fiscal' => $address,
+                    'tipo' => $type,
+                    'limite_credito' => number_format($creditLimit, 2, '.', ''),
+                    'sucursal_id' => $branchId,
+                    'activo' => $active ? 1 : 0,
+                    'updated_at' => now(),
+                ]);
+        } catch (QueryException $exception) {
+            return response()->json([
+                'ok' => false,
+                'message' => $this->databaseErrorMessage($exception, 'No se pudo actualizar el cliente.'),
+            ], 409);
+        }
+
+        $this->consumeApprovalAuthorization($authorization);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Cliente actualizado correctamente.',
+            'data' => [
+                'id' => $customerId,
+                'rif' => $rif,
+                'razon_social' => $businessName,
+                'tipo' => $type,
+                'activo' => $active,
+                'email' => $email,
+                'telefono' => $phone,
+                'direccion_fiscal' => $address,
+                'label' => $rif . ' | ' . $businessName,
+            ],
+        ]);
+    }
+
+    public function quickStoreProduct(Request $request): JsonResponse
+    {
+        if (($forbidden = $this->guardPosAccess($request)) !== null) {
+            return $forbidden;
+        }
+
+        $validated = $request->validate([
+            'sku' => ['required', 'string', 'max:60', Rule::unique('productos', 'sku')],
+            'nombre' => ['required', 'string', 'max:120'],
+            'descripcion' => ['nullable', 'string', 'max:300'],
+            'precio_base' => ['required', 'numeric', 'gt:0'],
+            'moneda' => ['required', 'string', Rule::in(self::QUICK_PRODUCT_SUPPORTED_CURRENCIES)],
+            'unidad' => ['nullable', 'string', 'max:30'],
+            'impuesto_id' => ['nullable', 'integer', Rule::exists('impuestos', 'id')],
+            'categoria_id' => ['nullable', 'integer', Rule::exists('producto_categorias', 'id')],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
+        ], [
+            'sku.required' => 'Debes indicar el SKU del producto.',
+            'sku.unique' => 'Ya existe un producto con ese SKU.',
+            'nombre.required' => 'Debes indicar el nombre del producto.',
+            'precio_base.required' => 'Debes indicar el precio base.',
+            'precio_base.gt' => 'El precio base debe ser mayor que cero.',
+            'moneda.required' => 'Debes indicar la moneda.',
+            'moneda.in' => 'La moneda seleccionada no esta permitida.',
+        ]);
+
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar la clave de administrador para crear productos desde POS.',
+            'pos_quick_product_denied',
+            'Intento fallido de creacion rapida de producto en POS por clave admin invalida.',
+            [
+                'sku' => trim((string) ($validated['sku'] ?? '')),
+                'nombre' => trim((string) ($validated['nombre'] ?? '')),
+            ],
+            PosAdminApprovalService::ACTION_QUICK_PRODUCT,
+            [
+                'sku' => trim((string) ($validated['sku'] ?? '')),
+                'nombre' => trim((string) ($validated['nombre'] ?? '')),
+                'moneda' => strtoupper(trim((string) ($validated['moneda'] ?? 'VES'))),
+                'precio_base' => number_format((float) ($validated['precio_base'] ?? 0), 2, '.', ''),
+                'unidad' => trim((string) ($validated['unidad'] ?? '')),
+                'impuesto_id' => isset($validated['impuesto_id']) ? (int) $validated['impuesto_id'] : null,
+                'categoria_id' => isset($validated['categoria_id']) ? (int) $validated['categoria_id'] : null,
+            ],
+            'quick_product:' . trim((string) ($validated['sku'] ?? ''))
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
+        }
+
+        $sku = trim((string) $validated['sku']);
+        $name = trim((string) $validated['nombre']);
+        $description = isset($validated['descripcion']) && trim((string) $validated['descripcion']) !== ''
+            ? trim((string) $validated['descripcion'])
+            : null;
+        $currency = strtoupper(trim((string) $validated['moneda']));
+        $price = round((float) $validated['precio_base'], 2);
+        $unitCode = ProductUnitCatalog::normalize(isset($validated['unidad']) ? (string) $validated['unidad'] : null)
+            ?? ProductUnitCatalog::defaultCode();
+        $taxId = isset($validated['impuesto_id']) && (int) $validated['impuesto_id'] > 0
+            ? (int) $validated['impuesto_id']
+            : null;
+        $categoryId = isset($validated['categoria_id']) && (int) $validated['categoria_id'] > 0
+            ? (int) $validated['categoria_id']
+            : null;
+
+        try {
+            $productId = (int) DB::table('productos')->insertGetId([
+                'sku' => $sku,
+                'nombre' => $name,
+                'descripcion' => $description,
+                'imagen' => self::QUICK_PRODUCT_DEFAULT_IMAGE,
+                'unidad' => $unitCode,
+                'impuesto_id' => $taxId,
+                'categoria_id' => $categoryId,
+                'tipo_producto' => 'simple',
+                'modo_composicion' => 'stock_propio',
+                'moneda' => $currency,
+                'costo_base' => $price,
+                'margen_ganancia_pct' => 0,
+                'redondear_precio' => 0,
+                'redondeo_precision' => 0.01,
+                'precio_base' => $price,
+                'stock_min' => 0,
+                'stock_max' => null,
+                'activo' => 1,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (QueryException $exception) {
+            return response()->json([
+                'ok' => false,
+                'message' => $this->databaseErrorMessage($exception, 'No se pudo crear el producto rapido.'),
+            ], 409);
+        }
+
+        $this->writePosSecurityAudit(
+            $request,
+            'pos_quick_product_authorized',
+            'Producto creado rapido desde POS con autorizacion de administrador.',
+            [
+                'producto_id' => $productId,
+                'sku' => $sku,
+                'authorized_by_admin_user_id' => (int) ($authorization['authorized_by_admin_user_id'] ?? 0),
+            ]
+        );
+        $this->consumeApprovalAuthorization($authorization);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Producto creado correctamente.',
+            'data' => [
+                'id' => $productId,
+                'sku' => $sku,
+                'nombre' => $name,
+                'moneda' => $currency,
+                'precio_base' => number_format($price, 2, '.', ''),
+            ],
+        ], 201);
+    }
+
+    public function quickUpsertStock(Request $request): JsonResponse
+    {
+        if (($forbidden = $this->guardPosAccess($request)) !== null) {
+            return $forbidden;
+        }
+
+        $validated = $request->validate([
+            'producto_id' => [
+                'required',
+                'integer',
+                Rule::exists('productos', 'id')->where(static function ($query): void {
+                    $query
+                        ->where('tipo_producto', '=', 'simple')
+                        ->where('activo', '=', 1);
+                }),
+            ],
+            'cantidad' => ['required', 'numeric', 'gt:0'],
+            'almacen_id' => ['nullable', 'integer', Rule::exists('almacenes', 'id')->where(static fn ($query) => $query->where('activo', '=', 1))],
+            'costo_promedio' => ['nullable', 'numeric', 'min:0'],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
+        ], [
+            'producto_id.required' => 'Debes seleccionar un producto.',
+            'producto_id.exists' => 'El producto seleccionado no es valido para stock rapido.',
+            'cantidad.required' => 'Debes indicar la cantidad a sumar.',
+            'cantidad.gt' => 'La cantidad debe ser mayor que cero.',
+            'almacen_id.exists' => 'El almacen seleccionado no esta disponible.',
+        ]);
+
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar la clave de administrador para modificar stock desde POS.',
+            'pos_quick_stock_denied',
+            'Intento fallido de ajuste rapido de stock en POS por clave admin invalida.',
+            [
+                'producto_id' => (int) ($validated['producto_id'] ?? 0),
+                'cantidad' => round((float) ($validated['cantidad'] ?? 0), 4),
+            ],
+            PosAdminApprovalService::ACTION_QUICK_STOCK,
+            [
+                'producto_id' => (int) ($validated['producto_id'] ?? 0),
+                'cantidad' => number_format((float) ($validated['cantidad'] ?? 0), 4, '.', ''),
+                'almacen_id' => isset($validated['almacen_id']) ? (int) $validated['almacen_id'] : null,
+                'costo_promedio' => isset($validated['costo_promedio']) && $validated['costo_promedio'] !== null
+                    ? number_format((float) $validated['costo_promedio'], 4, '.', '')
+                    : null,
+            ],
+            'quick_stock:' . (string) ((int) ($validated['producto_id'] ?? 0))
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
+        }
+
+        $user = $request->user();
+        $branchId = $user && isset($user->sucursal_id) ? (int) $user->sucursal_id : null;
+        $warehouseId = isset($validated['almacen_id']) && (int) $validated['almacen_id'] > 0
+            ? (int) $validated['almacen_id']
+            : $this->resolveDefaultActiveWarehouseId($branchId);
+        if ($warehouseId === null || $warehouseId <= 0) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No existe un almacen activo para aplicar el stock rapido.',
+            ], 422);
+        }
+
+        $productId = (int) $validated['producto_id'];
+        $qtyToAdd = round((float) $validated['cantidad'], 4);
+        $explicitCost = isset($validated['costo_promedio']) && trim((string) $validated['costo_promedio']) !== ''
+            ? round((float) $validated['costo_promedio'], 4)
+            : null;
+
+        $productRow = DB::table('productos')
+            ->where('id', '=', $productId)
+            ->first(['id', 'sku', 'nombre', 'costo_base']);
+        if ($productRow === null) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'El producto seleccionado no existe.',
+            ], 404);
+        }
+        $productCostBase = round((float) ($productRow->costo_base ?? 0), 4);
+
+        try {
+            $result = DB::transaction(function () use ($warehouseId, $productId, $qtyToAdd, $explicitCost, $productCostBase): array {
+                $row = DB::table('stock')
+                    ->where('almacen_id', '=', $warehouseId)
+                    ->where('producto_id', '=', $productId)
+                    ->lockForUpdate()
+                    ->first(['almacen_id', 'producto_id', 'cantidad', 'costo_promedio']);
+
+                $previousQty = $row !== null ? round((float) ($row->cantidad ?? 0), 4) : 0.0;
+                $previousCost = $row !== null ? round((float) ($row->costo_promedio ?? 0), 4) : 0.0;
+                $nextQty = round($previousQty + $qtyToAdd, 4);
+                $baseIncomingCost = $explicitCost !== null ? $explicitCost : ($productCostBase > 0 ? $productCostBase : $previousCost);
+                if ($row !== null && $explicitCost !== null && $nextQty > 0) {
+                    $weighted = (($previousQty * $previousCost) + ($qtyToAdd * $baseIncomingCost)) / $nextQty;
+                    $nextCost = round(max(0.0, $weighted), 4);
+                } elseif ($row !== null) {
+                    $nextCost = round(max(0.0, $previousCost), 4);
+                } else {
+                    $nextCost = round(max(0.0, $baseIncomingCost), 4);
+                }
+
+                if ($row === null) {
+                    DB::table('stock')->insert([
+                        'almacen_id' => $warehouseId,
+                        'producto_id' => $productId,
+                        'cantidad' => $nextQty,
+                        'costo_promedio' => $nextCost,
+                        'actualizado_en' => now(),
+                    ]);
+                    $operation = 'insert';
+                } else {
+                    DB::table('stock')
+                        ->where('almacen_id', '=', $warehouseId)
+                        ->where('producto_id', '=', $productId)
+                        ->update([
+                            'cantidad' => $nextQty,
+                            'costo_promedio' => $nextCost,
+                            'actualizado_en' => now(),
+                        ]);
+                    $operation = 'update';
+                }
+
+                return [
+                    'operation' => $operation,
+                    'cantidad_anterior' => $previousQty,
+                    'cantidad_sumada' => $qtyToAdd,
+                    'cantidad_nueva' => $nextQty,
+                    'costo_promedio_nuevo' => $nextCost,
+                ];
+            });
+        } catch (QueryException $exception) {
+            return response()->json([
+                'ok' => false,
+                'message' => $this->databaseErrorMessage($exception, 'No se pudo actualizar el stock rapido.'),
+            ], 409);
+        }
+
+        $warehouseRow = DB::table('almacenes as a')
+            ->leftJoin('sucursales as su', 'su.id', '=', 'a.sucursal_id')
+            ->where('a.id', '=', $warehouseId)
+            ->first(['a.id', 'a.codigo', 'a.nombre', 'a.sucursal_id', 'su.codigo as sucursal_codigo']);
+
+        $this->writePosSecurityAudit(
+            $request,
+            'pos_quick_stock_authorized',
+            'Stock ajustado rapido desde POS con autorizacion de administrador.',
+            [
+                'producto_id' => $productId,
+                'almacen_id' => $warehouseId,
+                'cantidad_sumada' => $result['cantidad_sumada'] ?? null,
+                'cantidad_nueva' => $result['cantidad_nueva'] ?? null,
+                'authorized_by_admin_user_id' => (int) ($authorization['authorized_by_admin_user_id'] ?? 0),
+            ]
+        );
+        $this->consumeApprovalAuthorization($authorization);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Stock actualizado correctamente.',
+            'data' => [
+                'producto_id' => $productId,
+                'producto_sku' => trim((string) ($productRow->sku ?? '')),
+                'producto_nombre' => trim((string) ($productRow->nombre ?? '')),
+                'almacen_id' => $warehouseId,
+                'almacen_codigo' => $warehouseRow !== null ? trim((string) ($warehouseRow->codigo ?? '')) : '',
+                'almacen_nombre' => $warehouseRow !== null ? trim((string) ($warehouseRow->nombre ?? '')) : '',
+                'sucursal_id' => $warehouseRow !== null ? (int) ($warehouseRow->sucursal_id ?? 0) : null,
+                'sucursal_codigo' => $warehouseRow !== null ? trim((string) ($warehouseRow->sucursal_codigo ?? '')) : null,
+                'operation' => (string) ($result['operation'] ?? 'update'),
+                'cantidad_anterior' => number_format((float) ($result['cantidad_anterior'] ?? 0), 4, '.', ''),
+                'cantidad_sumada' => number_format((float) ($result['cantidad_sumada'] ?? 0), 4, '.', ''),
+                'cantidad_nueva' => number_format((float) ($result['cantidad_nueva'] ?? 0), 4, '.', ''),
+                'costo_promedio_nuevo' => number_format((float) ($result['costo_promedio_nuevo'] ?? 0), 4, '.', ''),
+            ],
+        ]);
     }
 
     public function cashStatus(Request $request): JsonResponse
@@ -3420,6 +4221,8 @@ class VentaPanelController extends Controller
             'monto_apertura_usd' => ['nullable', 'numeric', 'min:0'],
             'monto_apertura_pago_movil' => ['nullable', 'numeric', 'min:0'],
             'observaciones' => ['nullable', 'string', 'max:180'],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
         ]);
         $openingRows = $this->resolveCashOpeningRows($validated);
         if ($openingRows === [] && isset($validated['monto_apertura']) && trim((string) $validated['monto_apertura']) !== '') {
@@ -3450,6 +4253,39 @@ class VentaPanelController extends Controller
             : null;
         $openingUsdVes = round((float) ($openingSummary['opening_usd_ves'] ?? 0), 2);
         $openingTotalVes = round((float) ($openingSummary['total_ves'] ?? 0), 2);
+        $cashOpenApprovalPayload = [
+            'equipo_id' => $this->resolveCurrentPosEquipoId($request),
+            'opening_bs' => number_format($openingBs, 2, '.', ''),
+            'opening_usd' => number_format($openingUsd, 2, '.', ''),
+            'opening_mobile' => number_format($openingMobile, 2, '.', ''),
+            'opening_total_ves' => number_format($openingTotalVes, 2, '.', ''),
+            'observaciones' => isset($validated['observaciones']) ? trim((string) $validated['observaciones']) : null,
+            'rows' => collect($openingRows)->map(static function (array $row): array {
+                return [
+                    'metodo_pago_id' => (int) ($row['metodo_pago_id'] ?? 0),
+                    'monto' => number_format((float) ($row['monto'] ?? 0), 2, '.', ''),
+                    'monto_ves' => number_format((float) ($row['monto_ves'] ?? 0), 2, '.', ''),
+                    'moneda' => trim((string) ($row['moneda'] ?? 'VES')),
+                ];
+            })->values()->all(),
+        ];
+        $authorization = $this->authorizePosPrivilegedMutation(
+            $request,
+            isset($validated['admin_password']) ? (string) $validated['admin_password'] : '',
+            'Debes ingresar una clave admin o solicitar aprobacion para abrir la caja.',
+            'pos_cash_open_denied',
+            'Intento fallido de apertura de caja POS sin autorizacion valida.',
+            [
+                'equipo_id' => $cashOpenApprovalPayload['equipo_id'],
+                'opening_total_ves' => $cashOpenApprovalPayload['opening_total_ves'],
+            ],
+            PosAdminApprovalService::ACTION_CASH_OPEN,
+            $cashOpenApprovalPayload,
+            'cash_open:' . (string) ($cashOpenApprovalPayload['equipo_id'] ?? '0')
+        );
+        if ($authorization instanceof JsonResponse) {
+            return $authorization;
+        }
 
         $user = $request->user();
         $equipo = $this->readPosEquipoFromRequest($request);
@@ -3545,6 +4381,8 @@ class VentaPanelController extends Controller
 
             $request->session()->put(self::POS_CASH_SESSION_KEY, $opened);
         }
+
+        $this->consumeApprovalAuthorization($authorization);
 
         return response()->json([
             'ok' => true,
@@ -3731,9 +4569,11 @@ class VentaPanelController extends Controller
             'igtf' => ['nullable', 'numeric', 'min:0'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.tipo_linea' => ['required', 'string', Rule::in(self::LINE_TYPES)],
-            'items.*.item_id' => ['required', 'integer', 'min:1'],
+            'items.*.item_id' => ['required', 'integer', 'min:0'],
             'items.*.descripcion' => ['nullable', 'string', 'max:255'],
             'items.*.cantidad' => ['required', 'numeric', 'gt:0'],
+            'items.*.base_price' => ['nullable', 'numeric', 'min:0'],
+            'items.*.base_currency' => ['nullable', 'string', 'max:10', 'regex:/^[A-Za-z0-9._-]{2,10}$/'],
             'items.*.precio_unitario' => ['nullable', 'numeric', 'min:0'],
             'items.*.descuento' => ['nullable', 'numeric', 'min:0'],
             'items.*.impuesto_id' => ['nullable', 'integer', Rule::exists('impuestos', 'id')],
@@ -3774,6 +4614,16 @@ class VentaPanelController extends Controller
             ? round((float) $validated['igtf'], 2)
             : 0.00;
         $totals = $this->computeTotals($items, $igtf);
+        if ($igtf > 0) {
+            $igtfUsd = $this->convertAmountBetweenCurrencies($igtf, $currency, 'USD');
+            $totals['igtf_usd'] = round((float) ($igtfUsd ?? 0), 2);
+            $totals['total_usd'] = round(
+                (float) ($totals['subtotal_usd'] ?? 0)
+                + (float) ($totals['iva_usd'] ?? 0)
+                + (float) ($totals['igtf_usd'] ?? 0),
+                2
+            );
+        }
         $saleDate = isset($validated['fecha']) && trim((string) $validated['fecha']) !== ''
             ? date('Y-m-d H:i:s', strtotime((string) $validated['fecha']))
             : now()->format('Y-m-d H:i:s');
@@ -4043,6 +4893,9 @@ class VentaPanelController extends Controller
         );
 
         $totalPaid = round(collect($payments)->sum('monto_convertido'), 2);
+        $paymentReconciliation = $this->reconcileMinorForeignCurrencyGap($payments, $saleTotal, $totalPaid, $saleCurrency);
+        $payments = $paymentReconciliation['payments'];
+        $totalPaid = $paymentReconciliation['total_paid'];
         $pendingAmount = round(round($saleTotal, 2) - round($totalPaid, 2), 2);
         if ($pendingAmount > 0.009) {
             throw ValidationException::withMessages([
@@ -4196,6 +5049,69 @@ class VentaPanelController extends Controller
         }
 
         return $normalized;
+    }
+
+    /**
+     * Ajusta diferencias minimas de conversion al total de la venta cuando
+     * intervienen monedas distintas a la de la venta.
+     *
+     * @param  array<int, array<string, mixed>>  $payments
+     * @return array{payments: array<int, array<string, mixed>>, total_paid: float}
+     */
+    private function reconcileMinorForeignCurrencyGap(
+        array $payments,
+        float $saleTotal,
+        float $totalPaid,
+        string $saleCurrency
+    ): array {
+        $saleTotal = round($saleTotal, 2);
+        $totalPaid = round($totalPaid, 2);
+        if ($payments === []) {
+            return [
+                'payments' => $payments,
+                'total_paid' => $totalPaid,
+            ];
+        }
+
+        $delta = round($saleTotal - $totalPaid, 2);
+        if ($delta === 0.0 || abs($delta) > 0.01) {
+            return [
+                'payments' => $payments,
+                'total_paid' => $totalPaid,
+            ];
+        }
+
+        $normalizedSaleCurrency = $this->normalizeCurrency($saleCurrency);
+        $foreignIndexes = [];
+        foreach ($payments as $index => $payment) {
+            $paymentCurrency = $this->normalizeCurrency((string) ($payment['moneda'] ?? $normalizedSaleCurrency));
+            if ($paymentCurrency !== $normalizedSaleCurrency) {
+                $foreignIndexes[] = $index;
+            }
+        }
+        if ($foreignIndexes === []) {
+            return [
+                'payments' => $payments,
+                'total_paid' => $totalPaid,
+            ];
+        }
+
+        $targetIndex = (int) end($foreignIndexes);
+        $currentConverted = round((float) ($payments[$targetIndex]['monto_convertido'] ?? 0), 2);
+        $adjustedConverted = round($currentConverted + $delta, 2);
+        if ($adjustedConverted <= 0) {
+            return [
+                'payments' => $payments,
+                'total_paid' => $totalPaid,
+            ];
+        }
+
+        $payments[$targetIndex]['monto_convertido'] = $adjustedConverted;
+
+        return [
+            'payments' => $payments,
+            'total_paid' => $saleTotal,
+        ];
     }
 
     /**
@@ -4728,13 +5644,14 @@ class VentaPanelController extends Controller
             }
 
             $itemId = (int) ($row['item_id'] ?? 0);
-            if ($itemId <= 0) {
+            if ($lineType !== self::LINE_TYPE_CHARGE && $itemId <= 0) {
                 throw ValidationException::withMessages([
                     "items.{$index}.item_id" => 'Debes seleccionar un item valido en la linea.',
                 ]);
             }
 
-            if ($lineType === 'producto') {
+            $item = null;
+            if ($lineType === self::LINE_TYPE_PRODUCT) {
                 $item = DB::table('productos')->where('id', '=', $itemId)->first([
                     'id',
                     'sku',
@@ -4746,7 +5663,7 @@ class VentaPanelController extends Controller
                     'impuesto_id',
                     'activo',
                 ]);
-            } else {
+            } elseif ($lineType === self::LINE_TYPE_SERVICE) {
                 $item = DB::table('servicios')->where('id', '=', $itemId)->first([
                     'id',
                     'codigo as sku',
@@ -4759,14 +5676,14 @@ class VentaPanelController extends Controller
                     'activo',
                 ]);
             }
-            if ($item === null || !(bool) ($item->activo ?? false)) {
+            if ($lineType !== self::LINE_TYPE_CHARGE && ($item === null || !(bool) ($item->activo ?? false))) {
                 throw ValidationException::withMessages([
                     "items.{$index}.item_id" => 'Uno de los items no existe o esta inactivo.',
                 ]);
             }
 
             $stockDisponible = null;
-            if ($lineType === 'producto') {
+            if ($lineType === self::LINE_TYPE_PRODUCT) {
                 $stockDisponible = $this->resolveAvailableStockForProduct($itemId, $scopeToken, $excludeSaleId);
                 if ($stockDisponible <= 0) {
                     throw ValidationException::withMessages([
@@ -4775,18 +5692,31 @@ class VentaPanelController extends Controller
                 }
             }
 
-            $unitCode = ProductUnitCatalog::normalize(isset($item->unidad) ? (string) $item->unidad : null)
-                ?? ($lineType === 'servicio' ? 'SERV' : ProductUnitCatalog::defaultCode());
-            $allowDecimalQty = ProductUnitCatalog::allowsDecimal($unitCode);
             $qtyRaw = (float) ($row['cantidad'] ?? 0);
-            if (!$allowDecimalQty && abs($qtyRaw - round($qtyRaw)) > 0.0001) {
+            if ($lineType === self::LINE_TYPE_CHARGE && abs($qtyRaw - 1.0) > 0.0001) {
                 throw ValidationException::withMessages([
-                    "items.{$index}.cantidad" => "La unidad {$unitCode} solo permite cantidades enteras.",
+                    "items.{$index}.cantidad" => 'Los cargos delivery deben conservar cantidad 1.',
                 ]);
             }
-            $qty = $allowDecimalQty
-                ? round($qtyRaw, 4)
-                : (float) max(1, (int) round($qtyRaw));
+            $unitCode = $lineType === self::LINE_TYPE_CHARGE
+                ? 'SERV'
+                : (
+                    ProductUnitCatalog::normalize(isset($item->unidad) ? (string) $item->unidad : null)
+                    ?? ($lineType === self::LINE_TYPE_SERVICE ? 'SERV' : ProductUnitCatalog::defaultCode())
+                );
+            $allowDecimalQty = ProductUnitCatalog::allowsDecimal($unitCode);
+            if ($lineType === self::LINE_TYPE_CHARGE) {
+                $qty = 1.0;
+            } else {
+                if (!$allowDecimalQty && abs($qtyRaw - round($qtyRaw)) > 0.0001) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.cantidad" => "La unidad {$unitCode} solo permite cantidades enteras.",
+                    ]);
+                }
+                $qty = $allowDecimalQty
+                    ? round($qtyRaw, 4)
+                    : (float) max(1, (int) round($qtyRaw));
+            }
             $discount = isset($row['descuento']) && trim((string) $row['descuento']) !== ''
                 ? round((float) $row['descuento'], 2)
                 : 0.00;
@@ -4795,7 +5725,7 @@ class VentaPanelController extends Controller
                     "items.{$index}.cantidad" => 'La cantidad debe ser mayor que cero.',
                 ]);
             }
-            if ($lineType === 'producto' && $stockDisponible !== null) {
+            if ($lineType === self::LINE_TYPE_PRODUCT && $stockDisponible !== null) {
                 if ($qty > ($stockDisponible + 0.0001)) {
                     throw ValidationException::withMessages([
                         "items.{$index}.cantidad" => 'La cantidad excede el stock disponible del producto.',
@@ -4803,32 +5733,89 @@ class VentaPanelController extends Controller
                 }
             }
 
-            $itemCurrency = $this->normalizeCurrency((string) ($item->moneda ?? $currency));
-            $unitPrice = round((float) ($item->precio_base ?? 0), 2);
-            if ($itemCurrency !== $currency) {
+            if ($lineType === self::LINE_TYPE_CHARGE && isset($row['impuesto_id']) && trim((string) $row['impuesto_id']) !== '') {
+                throw ValidationException::withMessages([
+                    "items.{$index}.impuesto_id" => 'El cargo delivery no admite impuesto en POS.',
+                ]);
+            }
+
+            if ($lineType === self::LINE_TYPE_CHARGE) {
+                $itemCurrency = isset($row['base_currency']) && trim((string) $row['base_currency']) !== ''
+                    ? $this->normalizeCurrency((string) $row['base_currency'])
+                    : $currency;
+                $unitBasePrice = isset($row['base_price']) && trim((string) $row['base_price']) !== ''
+                    ? round((float) $row['base_price'], 4)
+                    : (
+                        isset($row['precio_unitario']) && trim((string) $row['precio_unitario']) !== ''
+                            ? round((float) $row['precio_unitario'], 4)
+                            : 0.00
+                    );
+            } else {
+                $itemCurrency = $this->normalizeCurrency((string) ($item->moneda ?? $currency));
+                $unitBasePrice = round((float) ($item->precio_base ?? 0), 4);
+            }
+
+            $unitPriceUsd = $this->convertAmountBetweenCurrencies($unitBasePrice, $itemCurrency, 'USD');
+            if ($unitPriceUsd === null) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.item_id" => "No existe tasa para convertir {$itemCurrency} a USD.",
+                ]);
+            }
+
+            if ($itemCurrency === $currency) {
+                $unitPrice = $unitBasePrice;
+            } else {
                 $rateToSale = $this->resolveRateBetweenCurrencies($itemCurrency, $currency);
                 if ($rateToSale === null || $rateToSale <= 0) {
                     throw ValidationException::withMessages([
                         "items.{$index}.item_id" => "No existe tasa para convertir {$itemCurrency} a {$currency}.",
                     ]);
                 }
-                $unitPrice = round($unitPrice * $rateToSale, 2);
+                $unitPrice = round($unitBasePrice * $rateToSale, 4);
             }
+            if ($lineType === self::LINE_TYPE_CHARGE && $unitBasePrice < 0) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.precio_unitario" => 'No se pudo calcular un cargo valido para delivery.',
+                ]);
+            }
+            if ($lineType !== self::LINE_TYPE_CHARGE && $unitBasePrice < 0) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.precio_unitario" => 'No se pudo calcular un precio unitario valido para el item.',
+                ]);
+            }
+
+            $discountUsd = $discount > 0
+                ? $this->convertAmountBetweenCurrencies($discount, $currency, 'USD')
+                : 0.0;
+            if ($discount > 0 && $discountUsd === null) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.descuento" => 'No existe una tasa valida para convertir el descuento a USD.',
+                ]);
+            }
+            $discountUsd = round((float) ($discountUsd ?? 0), 2);
+
             if ($unitPrice < 0) {
                 throw ValidationException::withMessages([
                     "items.{$index}.precio_unitario" => 'No se pudo calcular un precio unitario valido para el item.',
                 ]);
             }
             $gross = round($qty * $unitPrice, 2);
+            $grossUsd = round($qty * $unitPriceUsd, 2);
             if ($discount > $gross) {
                 throw ValidationException::withMessages([
                     "items.{$index}.descuento" => 'El descuento no puede superar el subtotal de la linea.',
                 ]);
             }
-
-            $taxId = isset($row['impuesto_id']) && trim((string) $row['impuesto_id']) !== ''
-                ? (int) $row['impuesto_id']
-                : (isset($item->impuesto_id) ? (int) $item->impuesto_id : null);
+            if ($discountUsd > $grossUsd) {
+                $discountUsd = $grossUsd;
+            }
+            if ($lineType === self::LINE_TYPE_CHARGE) {
+                $taxId = null;
+            } else {
+                $taxId = isset($row['impuesto_id']) && trim((string) $row['impuesto_id']) !== ''
+                    ? (int) $row['impuesto_id']
+                    : (isset($item->impuesto_id) ? (int) $item->impuesto_id : null);
+            }
             $taxPct = 0.0;
             if ($taxId !== null) {
                 if (!isset($impuestos[$taxId])) {
@@ -4842,32 +5829,51 @@ class VentaPanelController extends Controller
             // precio_base y precio_unitario se tratan como precio final (IVA incluido).
             // Para subtotal e IVA se aplica calculo inverso.
             $lineTotalRaw = round($gross - $discount, 2);
+            $lineTotalUsdRaw = round($grossUsd - $discountUsd, 2);
             if ($taxPct > 0) {
                 $divider = 1 + ($taxPct / 100);
                 $lineBase = round($lineTotalRaw / $divider, 2);
                 $lineTax = round($lineTotalRaw - $lineBase, 2);
+                $lineBaseUsd = round($lineTotalUsdRaw / $divider, 2);
+                $lineTaxUsd = round($lineTotalUsdRaw - $lineBaseUsd, 2);
             } else {
                 $lineBase = $lineTotalRaw;
                 $lineTax = 0.0;
+                $lineBaseUsd = $lineTotalUsdRaw;
+                $lineTaxUsd = 0.0;
             }
             $lineTotal = round($lineTotalRaw, 2);
+            $lineTotalUsd = round($lineTotalUsdRaw, 2);
 
             $normalized[] = [
                 'tipo_linea' => $lineType,
-                'item_id' => $itemId,
-                'sku' => trim((string) ($item->sku ?? 'ITEM')),
+                'item_id' => $lineType === self::LINE_TYPE_CHARGE ? 0 : $itemId,
+                'sku' => $lineType === self::LINE_TYPE_CHARGE
+                    ? self::DELIVERY_CHARGE_SKU
+                    : trim((string) ($item->sku ?? 'ITEM')),
                 'descripcion' => isset($row['descripcion']) && trim((string) $row['descripcion']) !== ''
                     ? trim((string) $row['descripcion'])
-                    : trim((string) ($item->nombre ?? (string) ($item->descripcion ?? 'Item'))),
+                    : (
+                        $lineType === self::LINE_TYPE_CHARGE
+                            ? self::DELIVERY_CHARGE_DESCRIPTION
+                            : trim((string) ($item->nombre ?? (string) ($item->descripcion ?? 'Item')))
+                    ),
                 'unidad' => $unitCode,
                 'cantidad' => $qty,
+                'base_currency' => $itemCurrency,
+                'precio_unitario_base' => round($unitBasePrice, 4),
+                'precio_unitario_usd' => round($unitPriceUsd, 4),
                 'precio_unitario' => $unitPrice,
                 'descuento' => $discount,
+                'descuento_usd' => $discountUsd,
                 'impuesto_id' => $taxId,
                 'impuesto_pct' => $taxPct,
                 'linea_base' => $lineBase,
+                'linea_base_usd' => $lineBaseUsd,
                 'linea_iva' => $lineTax,
+                'linea_iva_usd' => $lineTaxUsd,
                 'total' => $lineTotal,
+                'total_usd' => $lineTotalUsd,
             ];
         }
 
@@ -4887,21 +5893,58 @@ class VentaPanelController extends Controller
     private function computeTotals(array $items, float $igtf): array
     {
         $subtotal = 0.0;
+        $baseImponible = 0.0;
+        $exento = 0.0;
         $iva = 0.0;
+        $subtotalUsd = 0.0;
+        $baseImponibleUsd = 0.0;
+        $exentoUsd = 0.0;
+        $ivaUsd = 0.0;
         foreach ($items as $item) {
-            $subtotal += (float) ($item['linea_base'] ?? 0);
-            $iva += (float) ($item['linea_iva'] ?? 0);
+            $lineBase = round((float) ($item['linea_base'] ?? 0), 2);
+            $lineIva = round((float) ($item['linea_iva'] ?? 0), 2);
+            $lineBaseUsd = round((float) ($item['linea_base_usd'] ?? 0), 2);
+            $lineIvaUsd = round((float) ($item['linea_iva_usd'] ?? 0), 2);
+            $taxPct = round((float) ($item['impuesto_pct'] ?? 0), 4);
+
+            $subtotal += $lineBase;
+            $subtotalUsd += $lineBaseUsd;
+            if ($taxPct > 0 && $lineIva > 0) {
+                $baseImponible += $lineBase;
+                $iva += $lineIva;
+                $baseImponibleUsd += $lineBaseUsd;
+                $ivaUsd += $lineIvaUsd;
+            } else {
+                $exento += $lineBase;
+                $exentoUsd += $lineBaseUsd;
+            }
         }
         $subtotal = round($subtotal, 2);
+        $baseImponible = round($baseImponible, 2);
+        $exento = round($exento, 2);
         $iva = round($iva, 2);
+        $subtotalUsd = round($subtotalUsd, 2);
+        $baseImponibleUsd = round($baseImponibleUsd, 2);
+        $exentoUsd = round($exentoUsd, 2);
+        $ivaUsd = round($ivaUsd, 2);
         $igtf = round(max(0, $igtf), 2);
+        $igtfUsd = 0.0;
         $total = round($subtotal + $iva + $igtf, 2);
+        $totalUsd = round($subtotalUsd + $ivaUsd + $igtfUsd, 2);
 
         return [
             'subtotal' => $subtotal,
+            'base_imponible' => $baseImponible,
+            'exento' => $exento,
             'iva' => $iva,
             'igtf' => $igtf,
             'total' => $total,
+            'subtotal_usd' => $subtotalUsd,
+            'base_imponible_usd' => $baseImponibleUsd,
+            'exento_usd' => $exentoUsd,
+            'iva_usd' => $ivaUsd,
+            'igtf_usd' => $igtfUsd,
+            'total_usd' => $totalUsd,
         ];
     }
 
@@ -4948,37 +5991,67 @@ class VentaPanelController extends Controller
         if (Schema::hasColumn('ventas', 'tasa_valor_aplicada')) {
             $headColumns[] = 'v.tasa_valor_aplicada';
         }
+        foreach (['subtotal_usd', 'iva_usd', 'igtf_usd', 'total_usd'] as $column) {
+            if (Schema::hasColumn('ventas', $column)) {
+                $headColumns[] = 'v.' . $column;
+            }
+        }
         $head = $headQuery->first($headColumns);
         if ($head === null) {
             return null;
         }
 
+        $detailColumns = [
+            'id',
+            'producto_id',
+            'servicio_id',
+            'sku',
+            'descripcion',
+            'cantidad',
+            'precio_unitario',
+            'descuento',
+            'impuesto_id',
+            'total',
+        ];
+        foreach (['precio_unitario_base', 'moneda_base', 'precio_unitario_usd', 'descuento_usd', 'total_usd'] as $column) {
+            if (Schema::hasColumn('ventas_detalle', $column)) {
+                $detailColumns[] = $column;
+            }
+        }
         $detail = DB::table('ventas_detalle')
             ->where('venta_id', '=', $saleId)
             ->orderBy('id')
-            ->get([
-                'id',
-                'producto_id',
-                'servicio_id',
-                'sku',
-                'descripcion',
-                'cantidad',
-                'precio_unitario',
-                'descuento',
-                'impuesto_id',
-                'total',
-            ])
-            ->map(static fn ($row): array => [
+            ->get($detailColumns)
+            ->map(fn ($row): array => [
                 'id' => (int) $row->id,
-                'tipo_linea' => $row->producto_id !== null ? 'producto' : 'servicio',
-                'item_id' => $row->producto_id !== null ? (int) $row->producto_id : (int) $row->servicio_id,
+                'tipo_linea' => $row->producto_id !== null
+                    ? self::LINE_TYPE_PRODUCT
+                    : ($row->servicio_id !== null ? self::LINE_TYPE_SERVICE : self::LINE_TYPE_CHARGE),
+                'item_id' => $row->producto_id !== null
+                    ? (int) $row->producto_id
+                    : ($row->servicio_id !== null ? (int) $row->servicio_id : 0),
                 'sku' => trim((string) $row->sku),
                 'descripcion' => $row->descripcion !== null ? trim((string) $row->descripcion) : null,
                 'cantidad' => number_format((float) $row->cantidad, 4, '.', ''),
+                'base_price' => isset($row->precio_unitario_base)
+                    ? number_format((float) ($row->precio_unitario_base ?? 0), 4, '.', '')
+                    : null,
+                'base_currency' => isset($row->moneda_base) && trim((string) ($row->moneda_base ?? '')) !== ''
+                    ? $this->normalizeCurrency((string) $row->moneda_base)
+                    : null,
                 'precio_unitario' => number_format((float) $row->precio_unitario, 2, '.', ''),
+                'precio_unitario_usd' => isset($row->precio_unitario_usd)
+                    ? number_format((float) ($row->precio_unitario_usd ?? 0), 4, '.', '')
+                    : null,
                 'descuento' => number_format((float) ($row->descuento ?? 0), 2, '.', ''),
+                'descuento_usd' => isset($row->descuento_usd)
+                    ? number_format((float) ($row->descuento_usd ?? 0), 2, '.', '')
+                    : null,
                 'impuesto_id' => $row->impuesto_id !== null ? (int) $row->impuesto_id : null,
                 'total' => number_format((float) $row->total, 2, '.', ''),
+                'total_usd' => isset($row->total_usd)
+                    ? number_format((float) ($row->total_usd ?? 0), 2, '.', '')
+                    : null,
             ])
             ->values()
             ->all();
@@ -4987,11 +6060,13 @@ class VentaPanelController extends Controller
         $rateToVes = $this->resolveSaleRateToVes($head, $currency);
         $usdRateToVes = $this->resolveAppliedUsdRateToVes($head);
         $totalAmount = round((float) ($head->total ?? 0), 2);
-        $totalUsd = null;
-        if ($currency === 'USD') {
-            $totalUsd = $totalAmount;
-        } elseif ($usdRateToVes !== null && $usdRateToVes > 0) {
-            $totalUsd = round($totalAmount / $usdRateToVes, 2);
+        $totalUsd = isset($head->total_usd) ? round((float) ($head->total_usd ?? 0), 2) : null;
+        if ($totalUsd === null) {
+            if ($currency === 'USD') {
+                $totalUsd = $totalAmount;
+            } elseif ($usdRateToVes !== null && $usdRateToVes > 0) {
+                $totalUsd = round($totalAmount / $usdRateToVes, 2);
+            }
         }
 
         return [
@@ -5005,8 +6080,11 @@ class VentaPanelController extends Controller
             'fecha' => $head->fecha ? date('Y-m-d H:i:s', strtotime((string) $head->fecha)) : null,
             'fecha_input' => $head->fecha ? date('Y-m-d\\TH:i', strtotime((string) $head->fecha)) : null,
             'subtotal' => number_format((float) $head->subtotal, 2, '.', ''),
+            'subtotal_usd' => isset($head->subtotal_usd) ? number_format((float) ($head->subtotal_usd ?? 0), 2, '.', '') : null,
             'iva' => number_format((float) ($head->iva ?? 0), 2, '.', ''),
+            'iva_usd' => isset($head->iva_usd) ? number_format((float) ($head->iva_usd ?? 0), 2, '.', '') : null,
             'igtf' => number_format((float) ($head->igtf ?? 0), 2, '.', ''),
+            'igtf_usd' => isset($head->igtf_usd) ? number_format((float) ($head->igtf_usd ?? 0), 2, '.', '') : null,
             'total' => number_format($totalAmount, 2, '.', ''),
             'moneda' => $currency,
             'tasa_id' => $head->tasa_id !== null ? (int) $head->tasa_id : null,
@@ -5611,7 +6689,7 @@ class VentaPanelController extends Controller
      */
     private function makePrintingJsonResponse(array $printing, int $errorStatus = 409): JsonResponse
     {
-        $ok = (bool) ($printing['ok'] ?? false);
+        $ok = $this->isHandledPrintingResponse($printing);
 
         return response()->json([
             'ok' => $ok,
@@ -5620,6 +6698,24 @@ class VentaPanelController extends Controller
                 'printing' => $printing,
             ],
         ], $ok ? 200 : $errorStatus);
+    }
+
+    /**
+     * @param  array<string, mixed>  $printing
+     */
+    private function isHandledPrintingResponse(array $printing): bool
+    {
+        if ((bool) ($printing['ok'] ?? false)) {
+            return true;
+        }
+
+        $requiresClient = (bool) ($printing['requires_client'] ?? false);
+        $browserUrl = trim((string) ($printing['url'] ?? ''));
+        if ($requiresClient && $browserUrl !== '') {
+            return true;
+        }
+
+        return (bool) ($printing['attempted'] ?? false) || (bool) ($printing['available'] ?? false);
     }
 
     private function guardPosAccess(Request $request): ?JsonResponse
@@ -5897,26 +6993,7 @@ class VentaPanelController extends Controller
      */
     private function hasAllowedPosRole(array $roleNames): bool
     {
-        if ($roleNames === []) {
-            return false;
-        }
-
-        $normalized = collect($roleNames)
-            ->map(static fn (string $name): string => Str::lower(trim($name)))
-            ->filter(static fn (string $name): bool => $name !== '')
-            ->values()
-            ->all();
-        if ($normalized === []) {
-            return false;
-        }
-
-        foreach ($normalized as $roleName) {
-            if (in_array($roleName, self::POS_ALLOWED_ROLE_NAMES, true)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->userAccess->canUsePos($roleNames);
     }
 
     /**
@@ -5924,18 +7001,12 @@ class VentaPanelController extends Controller
      */
     private function hasAdminRole(array $roleNames): bool
     {
-        if ($roleNames === []) {
-            return false;
-        }
+        return $this->userAccess->hasAdministrativeAccess($roleNames);
+    }
 
-        foreach ($roleNames as $roleName) {
-            $normalized = Str::lower(trim((string) $roleName));
-            if ($normalized === 'admin' || Str::contains($normalized, 'admin')) {
-                return true;
-            }
-        }
-
-        return false;
+    private function hasStrictAdminRole(array $roleNames): bool
+    {
+        return $this->userAccess->hasAnyRole($roleNames, ['admin']);
     }
 
     /**
@@ -5943,75 +7014,7 @@ class VentaPanelController extends Controller
      */
     private function resolveAdminUserByPassword(string $plainPassword): ?array
     {
-        $password = trim($plainPassword);
-        if ($password === '' || !Schema::hasTable('users') || !Schema::hasTable('user_roles') || !Schema::hasTable('roles')) {
-            return null;
-        }
-
-        if (!Schema::hasColumn('user_roles', 'user_id')) {
-            return null;
-        }
-
-        $roleColumn = null;
-        if (Schema::hasColumn('user_roles', 'role_id')) {
-            $roleColumn = 'role_id';
-        } elseif (Schema::hasColumn('user_roles', 'rol_id')) {
-            $roleColumn = 'rol_id';
-        }
-        if ($roleColumn === null) {
-            return null;
-        }
-
-        $passwordColumn = null;
-        if (Schema::hasColumn('users', 'password_hash')) {
-            $passwordColumn = 'password_hash';
-        } elseif (Schema::hasColumn('users', 'password')) {
-            $passwordColumn = 'password';
-        }
-        if ($passwordColumn === null) {
-            return null;
-        }
-
-        $query = DB::table('user_roles as ur')
-            ->join('roles as r', 'r.id', '=', 'ur.' . $roleColumn)
-            ->join('users as u', 'u.id', '=', 'ur.user_id')
-            ->where(function ($builder): void {
-                $builder
-                    ->whereRaw('LOWER(TRIM(r.nombre)) = ?', ['admin'])
-                    ->orWhereRaw('LOWER(TRIM(r.nombre)) LIKE ?', ['%admin%']);
-            });
-
-        if (Schema::hasColumn('users', 'status')) {
-            $query->where('u.status', '=', 'active');
-        }
-        if (Schema::hasColumn('users', 'locked_until')) {
-            $query->where(function ($builder): void {
-                $builder
-                    ->whereNull('u.locked_until')
-                    ->orWhere('u.locked_until', '<=', now());
-            });
-        }
-
-        $users = $query
-            ->distinct()
-            ->get([
-                'u.id',
-                DB::raw('u.' . $passwordColumn . ' as password_value'),
-            ]);
-
-        foreach ($users as $candidate) {
-            $hash = trim((string) ($candidate->password_value ?? ''));
-            if ($hash === '') {
-                continue;
-            }
-            if (Hash::check($password, $hash)) {
-                return [
-                    'id' => (int) $candidate->id,
-                ];
-            }
-        }
-
-        return null;
+        return $this->adminCredentialResolver->resolveAdminUserByPassword($plainPassword);
     }
 
     /**
@@ -6095,35 +7098,222 @@ class VentaPanelController extends Controller
     }
 
     /**
+     * @param  array<string, mixed>  $deniedPayload
+     * @return array<string, mixed>|JsonResponse
+     */
+    private function authorizePosPrivilegedMutation(
+        Request $request,
+        string $adminPassword,
+        string $requiredPasswordMessage,
+        string $deniedAuditAction,
+        string $deniedAuditDetail,
+        array $deniedPayload = [],
+        ?string $approvalActionKey = null,
+        array $approvalPayload = [],
+        ?string $approvalContextKey = null
+    ) {
+        $user = $request->user();
+        if ($user === null) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Debes iniciar sesion para completar esta accion.',
+            ], 401);
+        }
+
+        if (Schema::hasColumn('users', 'status') && trim((string) ($user->status ?? '')) === 'inactive') {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return response()->json([
+                'ok' => false,
+                'force_logout' => true,
+                'message' => 'Tu usuario se encuentra inactivo. Contacta a un administrador.',
+                'redirect_url' => route('login'),
+            ], 423);
+        }
+
+        $userId = (int) $user->id;
+        $roleNames = $this->resolveRoleNames($userId);
+        if ($this->hasStrictAdminRole($roleNames)) {
+            $this->clearSecureExitFailedAttempts($userId);
+
+            return [
+                'authorized_by_admin_user_id' => $userId,
+                'authorization_source' => 'admin_direct',
+            ];
+        }
+
+        $approvalRequestId = (int) $request->integer('approval_request_id', 0);
+        if ($approvalActionKey !== null && $approvalRequestId > 0) {
+            $approvedRequest = $this->posAdminApprovals->validateApprovedRequest(
+                $approvalRequestId,
+                $approvalActionKey,
+                $userId,
+                $this->resolveCurrentPosEquipoId($request),
+                $approvalPayload,
+                $approvalContextKey
+            );
+
+            if ($approvedRequest instanceof \App\Models\PosAdminRequest) {
+                $this->clearSecureExitFailedAttempts($userId);
+
+                return [
+                    'authorized_by_admin_user_id' => (int) ($approvedRequest->approved_by_user_id ?? 0),
+                    'authorization_source' => 'approval_request',
+                    'approval_request_id' => (int) $approvedRequest->id,
+                ];
+            }
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'La aprobacion remota ya no es valida para esta accion. Solicita una nueva autorizacion.',
+            ], 422);
+        }
+
+        $password = trim($adminPassword);
+        if ($password === '') {
+            return response()->json([
+                'ok' => false,
+                'deactivated' => false,
+                'remaining_attempts' => self::POS_SECURE_EXIT_MAX_ATTEMPTS,
+                'message' => $requiredPasswordMessage,
+            ], 422);
+        }
+
+        $adminUser = $this->resolveAdminUserByPassword($password);
+        if ($adminUser === null) {
+            $attemptState = $this->registerSecureExitFailedAttempt($userId);
+            $this->writePosSecurityAudit(
+                $request,
+                $deniedAuditAction,
+                $deniedAuditDetail,
+                array_merge($deniedPayload, [
+                    'attempts' => $attemptState['attempts'],
+                    'remaining_attempts' => $attemptState['remaining_attempts'],
+                    'deactivated' => $attemptState['deactivated'],
+                ])
+            );
+
+            if ($attemptState['deactivated']) {
+                Auth::guard('web')->logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return response()->json([
+                    'ok' => false,
+                    'deactivated' => true,
+                    'force_logout' => true,
+                    'message' => 'Clave admin incorrecta. Tu usuario fue inactivado por seguridad.',
+                    'redirect_url' => route('login'),
+                ], 423);
+            }
+
+            return response()->json([
+                'ok' => false,
+                'deactivated' => false,
+                'remaining_attempts' => $attemptState['remaining_attempts'],
+                'message' => 'Clave admin incorrecta. Intentos restantes: ' . $attemptState['remaining_attempts'] . '.',
+            ], 422);
+        }
+
+        $this->clearSecureExitFailedAttempts($userId);
+
+        return [
+            'authorized_by_admin_user_id' => (int) ($adminUser['id'] ?? 0),
+            'authorization_source' => 'admin_password',
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $authorization
+     */
+    private function consumeApprovalAuthorization(array $authorization): void
+    {
+        if (($authorization['authorization_source'] ?? '') !== 'approval_request') {
+            return;
+        }
+
+        $requestId = isset($authorization['approval_request_id']) ? (int) $authorization['approval_request_id'] : 0;
+        if ($requestId <= 0) {
+            return;
+        }
+
+        $this->posAdminApprovals->consumeApprovedRequest($requestId);
+    }
+
+    private function resolveDefaultActiveWarehouseId(?int $branchId = null): ?int
+    {
+        if (!Schema::hasTable('almacenes')) {
+            return null;
+        }
+
+        $query = DB::table('almacenes');
+        if (Schema::hasColumn('almacenes', 'activo')) {
+            $query->where('activo', '=', 1);
+        }
+        if ($branchId !== null && $branchId > 0 && Schema::hasColumn('almacenes', 'sucursal_id')) {
+            $query->where('sucursal_id', '=', $branchId);
+        }
+        if (Schema::hasColumn('almacenes', 'predeterminado')) {
+            $query->orderByDesc('predeterminado');
+        }
+        if (Schema::hasColumn('almacenes', 'principal')) {
+            $query->orderByDesc('principal');
+        }
+        if (Schema::hasColumn('almacenes', 'es_principal')) {
+            $query->orderByDesc('es_principal');
+        }
+        if (Schema::hasColumn('almacenes', 'orden')) {
+            $query->orderBy('orden');
+        }
+        if (Schema::hasColumn('almacenes', 'nombre')) {
+            $query->orderBy('nombre');
+        }
+        $query->orderBy('id');
+
+        $warehouseId = $query->value('id');
+        if ($warehouseId !== null) {
+            return (int) $warehouseId;
+        }
+
+        if ($branchId !== null && $branchId > 0 && Schema::hasColumn('almacenes', 'sucursal_id')) {
+            $fallback = DB::table('almacenes');
+            if (Schema::hasColumn('almacenes', 'activo')) {
+                $fallback->where('activo', '=', 1);
+            }
+            if (Schema::hasColumn('almacenes', 'predeterminado')) {
+                $fallback->orderByDesc('predeterminado');
+            }
+            if (Schema::hasColumn('almacenes', 'principal')) {
+                $fallback->orderByDesc('principal');
+            }
+            if (Schema::hasColumn('almacenes', 'es_principal')) {
+                $fallback->orderByDesc('es_principal');
+            }
+            if (Schema::hasColumn('almacenes', 'orden')) {
+                $fallback->orderBy('orden');
+            }
+            if (Schema::hasColumn('almacenes', 'nombre')) {
+                $fallback->orderBy('nombre');
+            }
+            $fallback->orderBy('id');
+
+            $fallbackId = $fallback->value('id');
+            if ($fallbackId !== null) {
+                return (int) $fallbackId;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @return array<int, string>
      */
     private function resolveRoleNames(?int $userId): array
     {
-        if ($userId === null || !Schema::hasTable('user_roles') || !Schema::hasTable('roles')) {
-            return [];
-        }
-        if (!Schema::hasColumn('user_roles', 'user_id')) {
-            return [];
-        }
-
-        $roleColumn = null;
-        if (Schema::hasColumn('user_roles', 'role_id')) {
-            $roleColumn = 'role_id';
-        } elseif (Schema::hasColumn('user_roles', 'rol_id')) {
-            $roleColumn = 'rol_id';
-        }
-        if ($roleColumn === null) {
-            return [];
-        }
-
-        return DB::table('user_roles as ur')
-            ->join('roles as r', 'r.id', '=', 'ur.' . $roleColumn)
-            ->where('ur.user_id', '=', $userId)
-            ->pluck('r.nombre')
-            ->map(static fn ($name): string => trim((string) $name))
-            ->filter(static fn (string $name): bool => $name !== '')
-            ->values()
-            ->all();
+        return $this->userAccess->resolveRoleNames($userId);
     }
 
     /**
@@ -9350,6 +10540,156 @@ class VentaPanelController extends Controller
         ]);
     }
 
+    /**
+     * @param  array<int, float>  $productDemand
+     */
+    private function consumePhysicalStockForSale(array $productDemand, ?int $preferredBranchId = null): void
+    {
+        $normalizedDemand = collect($productDemand)
+            ->mapWithKeys(static function ($qty, $productId): array {
+                $id = (int) $productId;
+                $safeQty = round((float) $qty, 4);
+                if ($id <= 0 || $safeQty <= 0) {
+                    return [];
+                }
+
+                return [$id => $safeQty];
+            })
+            ->all();
+        if ($normalizedDemand === []) {
+            return;
+        }
+        if (!Schema::hasTable('stock')) {
+            throw ValidationException::withMessages([
+                'items' => 'No se encontro la tabla de stock para descontar la venta emitida.',
+            ]);
+        }
+
+        $productIds = array_keys($normalizedDemand);
+        $productLabels = DB::table('productos')
+            ->whereIn('id', $productIds)
+            ->pluck('nombre', 'id')
+            ->map(static fn ($label): string => trim((string) $label))
+            ->all();
+
+        $stockQuery = DB::table('stock as st')
+            ->whereIn('st.producto_id', $productIds);
+
+        if (Schema::hasTable('almacenes')) {
+            $stockQuery->leftJoin('almacenes as a', 'a.id', '=', 'st.almacen_id');
+        }
+
+        $stockQuery->select([
+            'st.almacen_id',
+            'st.producto_id',
+            'st.cantidad',
+        ]);
+
+        if (Schema::hasTable('almacenes')) {
+            if (Schema::hasColumn('almacenes', 'sucursal_id')) {
+                $stockQuery->addSelect('a.sucursal_id');
+                if ($preferredBranchId !== null && $preferredBranchId > 0) {
+                    $stockQuery->orderByRaw(
+                        'CASE WHEN a.sucursal_id = ? THEN 0 ELSE 1 END',
+                        [$preferredBranchId]
+                    );
+                }
+            }
+            if (Schema::hasColumn('almacenes', 'activo')) {
+                $stockQuery->addSelect('a.activo');
+                $stockQuery->orderByDesc('a.activo');
+            }
+            if (Schema::hasColumn('almacenes', 'predeterminado')) {
+                $stockQuery->orderByDesc('a.predeterminado');
+            }
+            if (Schema::hasColumn('almacenes', 'principal')) {
+                $stockQuery->orderByDesc('a.principal');
+            }
+            if (Schema::hasColumn('almacenes', 'es_principal')) {
+                $stockQuery->orderByDesc('a.es_principal');
+            }
+            if (Schema::hasColumn('almacenes', 'orden')) {
+                $stockQuery->orderBy('a.orden');
+            }
+            if (Schema::hasColumn('almacenes', 'nombre')) {
+                $stockQuery->orderBy('a.nombre');
+            }
+        }
+
+        $stockRows = $stockQuery
+            ->orderBy('st.producto_id')
+            ->orderBy('st.almacen_id')
+            ->lockForUpdate()
+            ->get();
+
+        $rowsByProduct = [];
+        foreach ($stockRows as $row) {
+            $productId = (int) ($row->producto_id ?? 0);
+            if ($productId <= 0) {
+                continue;
+            }
+            if (!isset($rowsByProduct[$productId])) {
+                $rowsByProduct[$productId] = [];
+            }
+            $rowsByProduct[$productId][] = $row;
+        }
+
+        foreach ($normalizedDemand as $productId => $requiredQty) {
+            $rows = $rowsByProduct[(int) $productId] ?? [];
+            $availableQty = round(collect($rows)->sum(static function ($row): float {
+                return max(0, round((float) ($row->cantidad ?? 0), 4));
+            }), 4);
+            if ($availableQty + 0.0001 < $requiredQty) {
+                $label = trim((string) ($productLabels[(int) $productId] ?? ''));
+                if ($label === '') {
+                    $label = 'ID ' . (int) $productId;
+                }
+
+                throw ValidationException::withMessages([
+                    'items' => "Stock insuficiente para {$label}. Disponible: " . number_format($availableQty, 4, ',', '.'),
+                ]);
+            }
+
+            $remaining = $requiredQty;
+            foreach ($rows as $row) {
+                $currentQty = round((float) ($row->cantidad ?? 0), 4);
+                if ($currentQty <= 0 || $remaining <= 0.0001) {
+                    continue;
+                }
+
+                $consumedQty = round(min($currentQty, $remaining), 4);
+                $newQty = round(max(0, $currentQty - $consumedQty), 4);
+                $updateData = [
+                    'cantidad' => number_format($newQty, 4, '.', ''),
+                ];
+                if (Schema::hasColumn('stock', 'actualizado_en')) {
+                    $updateData['actualizado_en'] = now();
+                }
+                if (Schema::hasColumn('stock', 'updated_at')) {
+                    $updateData['updated_at'] = now();
+                }
+
+                DB::table('stock')
+                    ->where('almacen_id', '=', (int) $row->almacen_id)
+                    ->where('producto_id', '=', (int) $productId)
+                    ->update($updateData);
+
+                $remaining = round($remaining - $consumedQty, 4);
+            }
+
+            if ($remaining > 0.0001) {
+                $label = trim((string) ($productLabels[(int) $productId] ?? ''));
+                if ($label === '') {
+                    $label = 'ID ' . (int) $productId;
+                }
+
+                throw ValidationException::withMessages([
+                    'items' => "No se pudo descontar completamente el stock de {$label}. Reintenta la venta.",
+                ]);
+            }
+        }
+    }
+
     private function databaseErrorMessage(QueryException $exception, string $fallback): string
     {
         $message = trim((string) ($exception->errorInfo[2] ?? ''));
@@ -9745,6 +11085,16 @@ class VentaPanelController extends Controller
         }
 
         return round($fromToVes / $toToVes, 2);
+    }
+
+    private function convertAmountBetweenCurrencies(float $amount, string $fromCurrency, string $toCurrency): ?float
+    {
+        $rate = $this->resolveRateBetweenCurrencies($fromCurrency, $toCurrency);
+        if ($rate === null || $rate <= 0) {
+            return null;
+        }
+
+        return round($amount * $rate, 2);
     }
 
     private function resolveRateToVes(string $currency): ?float

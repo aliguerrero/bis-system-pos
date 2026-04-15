@@ -3,9 +3,12 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Support\AdminCredentialResolver;
 use App\Support\PosEquipoRegistry;
+use App\Support\UserAccessService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -16,7 +19,9 @@ use Illuminate\View\View;
 class DeviceRegistrationController extends Controller
 {
     public function __construct(
-        private readonly PosEquipoRegistry $equipoRegistry
+        private readonly PosEquipoRegistry $equipoRegistry,
+        private readonly AdminCredentialResolver $adminCredentialResolver,
+        private readonly UserAccessService $userAccess
     ) {}
 
     /**
@@ -24,22 +29,29 @@ class DeviceRegistrationController extends Controller
      */
     public function create(Request $request): View|RedirectResponse
     {
-        $token = $request->cookie('pos_equipo_token') ?? $request->session()->get('pos_equipo_token');
-        if (!empty($token)) {
-            $request->headers->set(PosEquipoRegistry::HEADER_NAME, $token);
-            $equipo = $this->equipoRegistry->resolve($request);
+        $landingUrl = $this->userAccess->resolveLandingUrlForUser($request->user());
+        $roleNames = $this->userAccess->resolveRoleNamesForUser($request->user());
+        if (!$this->userAccess->requiresRegisteredDevice($roleNames)) {
+            $request->session()->forget([
+                'device_registration_pending',
+                'device_registration_passkey',
+                'device_registration_bootstrap_pending',
+            ]);
 
-            if ($equipo !== null && ($equipo['activo'] ?? false) === true) {
-                $request->session()->forget([
-                    'device_registration_pending',
-                    'device_registration_passkey',
-                ]);
-                return redirect()->route('dashboard');
-            }
+            return redirect()->to($landingUrl);
+        }
+
+        if ($this->resolveActiveDevice($request) !== null) {
+            $request->session()->forget([
+                'device_registration_pending',
+                'device_registration_passkey',
+                'device_registration_bootstrap_pending',
+            ]);
+            return redirect()->to($landingUrl);
         }
 
         if (! (bool) $request->session()->get('device_registration_pending', false)) {
-            return redirect()->route('dashboard');
+            return redirect()->to($landingUrl);
         }
 
         if (! $request->session()->has('device_registration_passkey')) {
@@ -50,16 +62,29 @@ class DeviceRegistrationController extends Controller
             'registrationPasskey' => (string) $request->session()->get('device_registration_passkey'),
             'branches' => $this->resolveBranchOptions(),
             'defaultBranchId' => $this->resolveDefaultBranchId($request),
+            'recoveryDevices' => $this->resolveRecoveryDevices($request),
         ]);
     }
 
     /**
      * Register a device only when it is not already active.
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): Response|RedirectResponse
     {
+        $roleNames = $this->userAccess->resolveRoleNamesForUser($request->user());
+        $landingUrl = $this->userAccess->resolveLandingUrl($roleNames);
+        if (!$this->userAccess->requiresRegisteredDevice($roleNames)) {
+            $request->session()->forget([
+                'device_registration_pending',
+                'device_registration_passkey',
+                'device_registration_bootstrap_pending',
+            ]);
+
+            return redirect()->to($landingUrl);
+        }
+
         if (! (bool) $request->session()->get('device_registration_pending', false)) {
-            return redirect()->route('dashboard');
+            return redirect()->to($landingUrl);
         }
 
         $expectedPasskey = trim((string) $request->session()->get('device_registration_passkey', ''));
@@ -69,17 +94,18 @@ class DeviceRegistrationController extends Controller
         }
 
         // Prevent manual re-registration when the device is already active.
-        $existingToken = trim((string) ($request->cookie('pos_equipo_token') ?? $request->session()->get('pos_equipo_token') ?? ''));
-        if ($existingToken !== '') {
-            $request->headers->set(PosEquipoRegistry::HEADER_NAME, $existingToken);
-            $existing = $this->equipoRegistry->resolve($request);
-            if ($existing !== null && ($existing['activo'] ?? false) === true) {
-                $request->session()->forget([
-                    'device_registration_pending',
-                    'device_registration_passkey',
-                ]);
-                return redirect()->route('dashboard');
-            }
+        if ($this->resolveActiveDevice($request) !== null) {
+            $request->session()->forget([
+                'device_registration_pending',
+                'device_registration_passkey',
+                'device_registration_bootstrap_pending',
+            ]);
+            return redirect()->to($landingUrl);
+        }
+
+        $deviceAction = Str::lower(trim((string) $request->input('device_action', 'register')));
+        if ($deviceAction === 'recover') {
+            return $this->recoverExistingDevice($request);
         }
 
         if (!Schema::hasTable('sucursales')) {
@@ -96,7 +122,13 @@ class DeviceRegistrationController extends Controller
         $request->validate([
             'nombre_equipo' => ['required', 'string', 'max:120'],
             'sucursal_id' => ['required', 'integer', $sucursalRule],
+            'admin_password' => ['required', 'string', 'min:6', 'max:120'],
+        ], [
+            'admin_password.required' => 'Debes ingresar la clave de administrador para registrar el equipo.',
+            'admin_password.min' => 'La clave de administrador ingresada no es valida.',
         ]);
+
+        $this->validateAdminPassword((string) $request->input('admin_password', ''), 'admin_password');
 
         $nombreEquipo = trim((string) $request->input('nombre_equipo'));
         $sucursalId = (int) $request->input('sucursal_id');
@@ -124,17 +156,92 @@ class DeviceRegistrationController extends Controller
         $request->session()->put('pos_equipo_modo', $modoEquipo);
         $request->session()->put('pos_equipo_nombre', $nombreEquipo);
 
-        $redirect = redirect()->intended(route('dashboard'));
-        if ($modoEquipo === PosEquipoRegistry::MODE_PERMANENTE) {
-            $redirect->withCookie(cookie('pos_equipo_token', $token, 5256000)); // 10 years in minutes.
-        }
-
+        $request->session()->put('device_registration_bootstrap_pending', true);
         $request->session()->forget([
             'device_registration_pending',
             'device_registration_passkey',
         ]);
 
-        return $redirect;
+        $redirectUrl = $this->resolvePostRegistrationRedirect($request);
+        $response = $this->buildPostRegistrationResponse(
+            $redirectUrl,
+            'Equipo registrado',
+            'Estamos terminando la vinculacion segura del equipo para abrir el sistema.'
+        );
+        if ($modoEquipo === PosEquipoRegistry::MODE_PERMANENTE) {
+            $response->withCookie(cookie('pos_equipo_token', $token, 5256000)); // 10 years in minutes.
+        } else {
+            $response->withCookie(cookie()->forget('pos_equipo_token'));
+        }
+
+        return $response;
+    }
+
+    private function recoverExistingDevice(Request $request): Response|RedirectResponse
+    {
+        $recoveryDevices = $this->resolveRecoveryDevices($request);
+        if ($recoveryDevices === []) {
+            throw ValidationException::withMessages([
+                'recovery_equipo_id' => 'No hay equipos disponibles para recuperar en este momento.',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'recovery_equipo_id' => ['required', 'integer'],
+            'admin_password' => ['required', 'string', 'min:6', 'max:120'],
+        ], [
+            'recovery_equipo_id.required' => 'Debes seleccionar el equipo que deseas recuperar.',
+            'admin_password.required' => 'Debes ingresar la clave de administrador para recuperar el equipo.',
+            'admin_password.min' => 'La clave de administrador ingresada no es valida.',
+        ]);
+
+        $targetEquipoId = (int) ($validated['recovery_equipo_id'] ?? 0);
+        $selectedDevice = collect($recoveryDevices)
+            ->first(static fn (array $device): bool => (int) ($device['id'] ?? 0) === $targetEquipoId);
+        if (!is_array($selectedDevice)) {
+            throw ValidationException::withMessages([
+                'recovery_equipo_id' => 'El equipo seleccionado ya no esta disponible para recuperacion.',
+            ]);
+        }
+
+        $this->validateAdminPassword((string) ($validated['admin_password'] ?? ''), 'admin_password');
+
+        $recovered = $this->equipoRegistry->recoverPermanentDeviceByIdForRequest(
+            $request,
+            $targetEquipoId,
+            $request->user()?->id
+        );
+
+        if ($recovered === null || !isset($recovered['token'], $recovered['equipo']) || !is_array($recovered['equipo'])) {
+            $message = (bool) $request->attributes->get('pos_equipo_session_conflict', false)
+                ? 'El equipo seleccionado esta activo en otra sesion. Cierra la sesion anterior o espera que se libere.'
+                : 'No se pudo recuperar el equipo seleccionado. Verifica que siga autorizado.';
+
+            throw ValidationException::withMessages([
+                'recovery_equipo_id' => $message,
+            ]);
+        }
+
+        $token = trim((string) $recovered['token']);
+        $equipo = $recovered['equipo'];
+
+        $request->session()->put('pos_equipo_token', $token);
+        $request->session()->put('pos_equipo_modo', (string) (($equipo['tipo_registro'] ?? PosEquipoRegistry::MODE_PERMANENTE)));
+        $request->session()->put('pos_equipo_nombre', (string) (($equipo['nombre'] ?? '')));
+        $request->session()->put('device_registration_bootstrap_pending', true);
+        $request->session()->forget([
+            'device_registration_pending',
+            'device_registration_passkey',
+        ]);
+
+        $redirectUrl = $this->resolvePostRegistrationRedirect($request);
+        $response = $this->buildPostRegistrationResponse(
+            $redirectUrl,
+            'Equipo recuperado',
+            'Estamos reconectando este dispositivo con el equipo seleccionado para entrar al sistema.'
+        );
+
+        return $response->withCookie(cookie('pos_equipo_token', $token, 5256000));
     }
 
     /**
@@ -181,6 +288,16 @@ class DeviceRegistrationController extends Controller
         return $fallback > 0 ? $fallback : null;
     }
 
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function resolveRecoveryDevices(Request $request): array
+    {
+        return $this->equipoRegistry
+            ->listRecoverablePermanentDevices($request->user()?->id)
+            ->all();
+    }
+
     private function ensureUniqueNamePerBranch(int $branchId, string $displayName): void
     {
         if ($branchId <= 0 || !Schema::hasTable('pos_equipos')) {
@@ -221,5 +338,71 @@ class DeviceRegistrationController extends Controller
                 'nombre_equipo' => 'Ya existe un equipo con ese nombre en la sucursal seleccionada.',
             ]);
         }
+    }
+
+    private function validateAdminPassword(string $plainPassword, string $field = 'admin_password'): void
+    {
+        $adminUser = $this->adminCredentialResolver->resolveAdminUserByPassword($plainPassword);
+        if ($adminUser !== null) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            $field => 'La clave de administrador no es valida.',
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveActiveDevice(Request $request): ?array
+    {
+        $token = trim((string) $this->equipoRegistry->extractToken($request));
+        if ($token === '') {
+            return null;
+        }
+
+        $request->headers->set(PosEquipoRegistry::HEADER_NAME, $token);
+        $equipo = $this->equipoRegistry->resolve($request);
+
+        if ($equipo === null || ($equipo['activo'] ?? false) !== true) {
+            return null;
+        }
+
+        return $equipo;
+    }
+
+    private function resolvePostRegistrationRedirect(Request $request): string
+    {
+        $fallback = $this->userAccess->resolveLandingUrlForUser($request->user());
+        $intended = trim((string) $request->session()->pull('url.intended', ''));
+        if ($intended === '') {
+            return $fallback;
+        }
+
+        $intendedHost = trim((string) parse_url($intended, PHP_URL_HOST));
+        $currentHost = trim((string) $request->getHost());
+        if ($intendedHost !== '' && $currentHost !== '' && !hash_equals(Str::lower($intendedHost), Str::lower($currentHost))) {
+            return $fallback;
+        }
+
+        $path = '/' . ltrim((string) parse_url($intended, PHP_URL_PATH), '/');
+        if (in_array($path, ['/login', '/logout', '/registro-equipo'], true)) {
+            return $fallback;
+        }
+
+        return $intended;
+    }
+
+    private function buildPostRegistrationResponse(
+        string $redirectUrl,
+        string $title,
+        string $message
+    ): Response {
+        return response()->view('auth.device-registration-complete', [
+            'redirectUrl' => $redirectUrl,
+            'redirectTitle' => $title,
+            'redirectMessage' => $message,
+        ]);
     }
 }

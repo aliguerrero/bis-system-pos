@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Inventario;
 
 use App\Http\Controllers\Controller;
+use App\Support\PosAdminApprovalService;
 use App\Support\PosEquipoRegistry;
+use App\Support\UserAccessService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,7 +28,9 @@ class LectorRemotoController extends Controller
     private const ALLOWED_ROLE_NAMES = ['admin', 'supervisor', 'cajero', 'cajera', 'inventario'];
 
     public function __construct(
-        private readonly PosEquipoRegistry $equipoRegistry
+        private readonly PosEquipoRegistry $equipoRegistry,
+        private readonly PosAdminApprovalService $posAdminApprovals,
+        private readonly UserAccessService $userAccess
     ) {
     }
 
@@ -846,20 +850,48 @@ class LectorRemotoController extends Controller
             ], 401);
         }
 
-        $roles = $this->resolveRoleNames((int) $user->id);
+        $roles = $this->userAccess->resolveRoleNamesForUser($user);
         if ($roles === []) {
             return null;
         }
 
-        $allowed = collect($roles)->contains(static fn (string $role): bool => in_array($role, self::ALLOWED_ROLE_NAMES, true));
-        if ($allowed) {
+        if ($this->userAccess->hasAnyRole($roles, ['admin', 'supervisor', 'inventario'])) {
             return null;
+        }
+
+        if ($this->userAccess->hasAnyRole($roles, ['cajero', 'cajera'])) {
+            $equipoId = $this->resolveApprovalEquipoId($request);
+            if ($this->posAdminApprovals->hasActiveApprovedScannerAccess((int) $user->id, $equipoId)) {
+                return null;
+            }
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'Este enlace remoto requiere aprobacion vigente de un administrador.',
+            ], 403);
         }
 
         return response()->json([
             'ok' => false,
             'message' => 'No tienes permisos para usar el modulo de lector remoto.',
         ], 403);
+    }
+
+    private function resolveApprovalEquipoId(Request $request): ?int
+    {
+        $bodyId = (int) $request->input('equipo_id', 0);
+        if ($bodyId > 0) {
+            return $bodyId;
+        }
+
+        $queryId = (int) $request->query('equipo_id', 0);
+        if ($queryId > 0) {
+            return $queryId;
+        }
+
+        $equipo = $this->equipoRegistry->resolve($request);
+
+        return $equipo !== null && isset($equipo['id']) ? (int) $equipo['id'] : null;
     }
 
     /**

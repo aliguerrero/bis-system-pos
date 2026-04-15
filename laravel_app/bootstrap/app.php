@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\SecurityHeaders;
+use App\Http\Middleware\EnsureUserHasAllowedRole;
 use Illuminate\Http\Request;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -18,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(SecurityHeaders::class);
         $middleware->alias([
             'equipo.registrado' => \App\Http\Middleware\EnsureDeviceIsRegistered::class,
+            'role.access' => EnsureUserHasAllowedRole::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

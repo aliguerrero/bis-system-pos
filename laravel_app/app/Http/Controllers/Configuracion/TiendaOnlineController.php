@@ -194,6 +194,18 @@ class TiendaOnlineController extends Controller
         return $response;
     }
 
+    public function posterAsset(string $asset): Response
+    {
+        $fullPath = $this->cartService->resolveEditorAssetFilePath($asset);
+        abort_if($fullPath === null, 404);
+
+        $mime = mime_content_type($fullPath);
+        return response()->file($fullPath, [
+            'Cache-Control' => 'public, max-age=604800',
+            'Content-Type' => is_string($mime) && $mime !== '' ? $mime : 'application/octet-stream',
+        ]);
+    }
+
     private function buildQrDataUri(string $value, int $sizePx): string
     {
         try {

@@ -96,7 +96,7 @@ class ProveedorController extends Controller
                 'categoria' => $categoria !== '' ? $categoria : null,
                 'activo' => $activo,
                 'estado' => $activo ? 'Activo' : 'Inactivo',
-                'estado_badge' => $activo ? 'is-success' : 'is-neutral',
+                'estado_badge' => $activo ? 'is-success' : 'is-danger',
                 'productos_total' => (int) ($row->productos_total ?? 0),
                 'principales_total' => (int) ($row->principales_total ?? 0),
                 'creado_el' => $row->created_at ? date('d/m/Y H:i', strtotime((string) $row->created_at)) : null,
@@ -114,6 +114,12 @@ class ProveedorController extends Controller
             ],
             'filters' => [
                 'q' => $search,
+            ],
+            'summary' => [
+                'total_proveedores' => (int) DB::table('proveedores')->count('id'),
+                'total_productos' => Schema::hasTable('producto_proveedores')
+                    ? (int) DB::table('producto_proveedores')->distinct()->count('producto_id')
+                    : 0,
             ],
         ]);
     }
@@ -253,6 +259,8 @@ class ProveedorController extends Controller
                 'id' => (int) $proveedor->id,
                 'rif' => trim((string) $proveedor->rif),
                 'razon_social' => trim((string) $proveedor->razon_social),
+                'email' => $proveedor->email !== null ? trim((string) $proveedor->email) : null,
+                'telefono' => $proveedor->telefono !== null ? trim((string) $proveedor->telefono) : null,
                 'activo' => (bool) $proveedor->activo,
                 'estado' => (bool) $proveedor->activo ? 'Activo' : 'Inactivo',
                 'productos_total' => $rows->count(),
@@ -341,13 +349,13 @@ class ProveedorController extends Controller
             ], 404);
         }
 
-        if (
-            Schema::hasTable('producto_proveedores')
-            && DB::table('producto_proveedores')->where('proveedor_id', '=', $id)->exists()
-        ) {
+        $blockingRelations = $this->resolveBlockingDeleteRelations($id);
+        if ($blockingRelations !== []) {
             return response()->json([
                 'ok' => false,
-                'message' => 'Este proveedor esta vinculado a productos. Desactivalo en lugar de eliminarlo.',
+                'message' => 'No se puede eliminar porque el proveedor tiene relaciones activas que afectarian la integridad de los datos.',
+                'relations' => $blockingRelations,
+                'can_deactivate' => (bool) $proveedor->activo,
             ], 409);
         }
 
@@ -357,6 +365,7 @@ class ProveedorController extends Controller
             return response()->json([
                 'ok' => false,
                 'message' => $this->databaseErrorMessage($exception, 'No se pudo eliminar el proveedor.'),
+                'can_deactivate' => (bool) $proveedor->activo,
             ], 409);
         }
 
@@ -365,6 +374,50 @@ class ProveedorController extends Controller
         return response()->json([
             'ok' => true,
             'message' => 'Proveedor eliminado correctamente.',
+        ]);
+    }
+
+    public function deactivate(Request $request, Proveedor $proveedor): JsonResponse
+    {
+        if (! $proveedor->activo) {
+            return response()->json([
+                'ok' => true,
+                'message' => 'El proveedor ya estaba desactivado.',
+            ]);
+        }
+
+        $id = (int) $proveedor->id;
+        $before = $this->snapshotProveedor($id);
+
+        try {
+            DB::beginTransaction();
+
+            $proveedor->forceFill([
+                'activo' => false,
+            ])->save();
+
+            $this->writeAudit(
+                $request,
+                'update',
+                $id,
+                $before,
+                $this->snapshotProveedor($id),
+                'Desactivacion de proveedor por bloqueo de eliminacion.'
+            );
+
+            DB::commit();
+        } catch (\Throwable $exception) {
+            DB::rollBack();
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'No se pudo desactivar el proveedor en este momento.',
+            ], 500);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Proveedor desactivado correctamente.',
         ]);
     }
 
@@ -442,6 +495,38 @@ class ProveedorController extends Controller
         }
 
         return $message;
+    }
+
+    /**
+     * @return array<int, array{table: string, label: string}>
+     */
+    private function resolveBlockingDeleteRelations(int $proveedorId): array
+    {
+        $relations = [];
+        $checks = [
+            [
+                'table' => 'producto_proveedores',
+                'column' => 'proveedor_id',
+                'label' => 'Productos vinculados al proveedor',
+            ],
+        ];
+
+        foreach ($checks as $check) {
+            $table = (string) $check['table'];
+            $column = (string) $check['column'];
+            if (! Schema::hasTable($table) || ! Schema::hasColumn($table, $column)) {
+                continue;
+            }
+
+            if (DB::table($table)->where($column, '=', $proveedorId)->exists()) {
+                $relations[] = [
+                    'table' => $table,
+                    'label' => (string) $check['label'],
+                ];
+            }
+        }
+
+        return $relations;
     }
 
     /**

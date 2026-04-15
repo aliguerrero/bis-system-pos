@@ -11,6 +11,205 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Normalize-PrinterName {
+    param(
+        [string] $Value
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return ''
+    }
+
+    return ($Value.Trim() -replace '/', '\\')
+}
+
+function Get-PrinterComparableKey {
+    param(
+        [string] $Value
+    )
+
+    return (Normalize-PrinterName -Value $Value).ToLowerInvariant()
+}
+
+function Get-PrinterLeafName {
+    param(
+        [string] $Value
+    )
+
+    $normalized = Normalize-PrinterName -Value $Value
+    if ($normalized -match '^\\\\[^\\]+\\(.+)$') {
+        return $matches[1].ToLowerInvariant()
+    }
+
+    if ($normalized -match '^(.*) on ([^\\]+)$') {
+        return $matches[1].Trim().ToLowerInvariant()
+    }
+
+    return $normalized.ToLowerInvariant()
+}
+
+function Get-InstalledPrinterRecords {
+    $records = @()
+
+    try {
+        $records = @(Get-CimInstance -ClassName Win32_Printer -ErrorAction Stop | ForEach-Object {
+            $systemName = if ($_.PSObject.Properties.Match('SystemName').Count -gt 0) { [string] $_.SystemName } else { '' }
+            $shareName = if ($_.PSObject.Properties.Match('ShareName').Count -gt 0) { [string] $_.ShareName } else { '' }
+            $portName = if ($_.PSObject.Properties.Match('PortName').Count -gt 0) { [string] $_.PortName } else { '' }
+            [PSCustomObject]@{
+                Name = [string] $_.Name
+                ShareName = $shareName
+                SystemName = $systemName
+                PortName = $portName
+                Network = [bool] $_.Network
+                Shared = [bool] $_.Shared
+            }
+        })
+    } catch {
+        $records = @()
+    }
+
+    if ($records.Count -gt 0) {
+        return $records
+    }
+
+    try {
+        return @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object {
+            [PSCustomObject]@{
+                Name = [string] $_
+                ShareName = ''
+                SystemName = ''
+                PortName = ''
+                Network = $false
+                Shared = $false
+            }
+        })
+    } catch {
+        return @()
+    }
+}
+
+function Get-PrinterAliases {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Printer
+    )
+
+    $aliases = New-Object System.Collections.Generic.List[string]
+    $candidates = @(
+        [string] $Printer.Name,
+        [string] $Printer.ShareName,
+        [string] $Printer.PortName
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($Printer.SystemName) -and -not [string]::IsNullOrWhiteSpace($Printer.ShareName)) {
+        $systemName = [string] $Printer.SystemName
+        if ($systemName -match '^\\\\') {
+            $systemName = $systemName.TrimStart('\')
+        }
+        $candidates += "\\$systemName\$($Printer.ShareName)"
+    }
+
+    foreach ($candidate in $candidates) {
+        if ([string]::IsNullOrWhiteSpace($candidate)) {
+            continue
+        }
+        $normalized = Normalize-PrinterName -Value $candidate
+        if (-not [string]::IsNullOrWhiteSpace($normalized) -and -not $aliases.Contains($normalized)) {
+            $aliases.Add($normalized)
+        }
+    }
+
+    return @($aliases)
+}
+
+function Connect-NetworkPrinter {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $ConnectionName
+    )
+
+    $normalized = Normalize-PrinterName -Value $ConnectionName
+    if ($normalized -notmatch '^\\\\[^\\]+\\[^\\]+$') {
+        return $false
+    }
+
+    try {
+        Add-Printer -ConnectionName $normalized -ErrorAction Stop | Out-Null
+        Start-Sleep -Milliseconds 500
+        return $true
+    } catch {
+        try {
+            $arguments = "printui.dll,PrintUIEntry /in /n `"$normalized`""
+            $process = Start-Process -FilePath 'rundll32.exe' -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+            Start-Sleep -Milliseconds 500
+            return $process.ExitCode -eq 0
+        } catch {
+            return $false
+        }
+    }
+}
+
+function Resolve-InstalledPrinterName {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RequestedName
+    )
+
+    $requested = Normalize-PrinterName -Value $RequestedName
+    if ([string]::IsNullOrWhiteSpace($requested)) {
+        throw 'No se recibio un nombre de impresora valido.'
+    }
+
+    $requestedKey = Get-PrinterComparableKey -Value $requested
+    $requestedLeaf = Get-PrinterLeafName -Value $requested
+
+    $matchPrinter = {
+        param($printers)
+
+        foreach ($printer in $printers) {
+            foreach ($alias in (Get-PrinterAliases -Printer $printer)) {
+                if ((Get-PrinterComparableKey -Value $alias) -eq $requestedKey) {
+                    return [string] $printer.Name
+                }
+            }
+        }
+
+        foreach ($printer in $printers) {
+            foreach ($alias in (Get-PrinterAliases -Printer $printer)) {
+                if ((Get-PrinterLeafName -Value $alias) -eq $requestedLeaf) {
+                    return [string] $printer.Name
+                }
+            }
+        }
+
+        return $null
+    }
+
+    $printers = @(Get-InstalledPrinterRecords)
+    $resolved = & $matchPrinter $printers
+    if (-not [string]::IsNullOrWhiteSpace($resolved)) {
+        return $resolved
+    }
+
+    if ($requested -match '^\\\\[^\\]+\\[^\\]+$' -and (Connect-NetworkPrinter -ConnectionName $requested)) {
+        $printers = @(Get-InstalledPrinterRecords)
+        $resolved = & $matchPrinter $printers
+        if (-not [string]::IsNullOrWhiteSpace($resolved)) {
+            return $resolved
+        }
+    }
+
+    $available = @($printers | ForEach-Object { [string] $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique)
+    $availableList = if ($available.Count -gt 0) {
+        $available -join ', '
+    } else {
+        'sin colas detectadas'
+    }
+
+    throw "La impresora '$RequestedName' no esta disponible en Windows. Colas detectadas: $availableList"
+}
+
 if (-not (Test-Path -LiteralPath $ImagePath)) {
     throw "No existe la imagen a imprimir: $ImagePath"
 }
@@ -26,10 +225,11 @@ $script:ThermalTicketBitmap = $bitmap
 try {
     $printDocument = New-Object System.Drawing.Printing.PrintDocument
     $printDocument.PrinterSettings = New-Object System.Drawing.Printing.PrinterSettings
-    $printDocument.PrinterSettings.PrinterName = $PrinterName
+    $resolvedPrinterName = Resolve-InstalledPrinterName -RequestedName $PrinterName
+    $printDocument.PrinterSettings.PrinterName = $resolvedPrinterName
 
     if (-not $printDocument.PrinterSettings.IsValid) {
-        throw "La impresora '$PrinterName' no esta disponible en Windows."
+        throw "La cola '$resolvedPrinterName' no acepto el trabajo de impresion en Windows."
     }
 
     $widthHundredths = [Math]::Max(100, [int][Math]::Round(($PaperWidthMm / 25.4) * 100))

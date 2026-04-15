@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Inventario;
 
 use App\Http\Controllers\Controller;
 use App\Models\Producto;
+use App\Support\InventoryNumberFormatter;
 use App\Support\ProductUnitCatalog;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
@@ -117,6 +118,7 @@ class ProductoController extends Controller
             $precioBase = (float) ($row->precio_base ?? 0);
             $costoBase = (float) ($row->costo_base ?? 0);
             $margenGananciaPct = (float) ($row->margen_ganancia_pct ?? 0);
+            $unit = $row->unidad !== null && trim((string) $row->unidad) !== '' ? trim((string) $row->unidad) : null;
             $productId = (int) ($row->id ?? 0);
             $stockSnapshot = $stockByProduct[$productId] ?? [
                 'stock_total' => 0.0,
@@ -126,12 +128,13 @@ class ProductoController extends Controller
                 'stock_origen' => 'stock',
                 'compuesto_sin_componentes' => false,
             ];
-            $stockFisico = round((float) ($stockSnapshot['stock_fisico'] ?? 0), 4);
-            $stockReservado = round((float) ($stockSnapshot['stock_reservado'] ?? 0), 4);
-            $stockDisponible = round((float) ($stockSnapshot['stock_disponible'] ?? 0), 4);
-            $stockTotal = round((float) ($stockSnapshot['stock_total'] ?? 0), 4);
-            $stockMin = (float) ($row->stock_min ?? 0);
-            $stockMax = $row->stock_max !== null ? (float) $row->stock_max : null;
+            $stockFisico = InventoryNumberFormatter::roundQuantity((float) ($stockSnapshot['stock_fisico'] ?? 0), $unit);
+            $stockReservado = InventoryNumberFormatter::roundQuantity((float) ($stockSnapshot['stock_reservado'] ?? 0), $unit);
+            $stockDisponible = InventoryNumberFormatter::roundQuantity((float) ($stockSnapshot['stock_disponible'] ?? 0), $unit);
+            $stockMin = InventoryNumberFormatter::roundQuantity((float) ($row->stock_min ?? 0), $unit);
+            $stockMax = $row->stock_max !== null
+                ? InventoryNumberFormatter::roundQuantity((float) $row->stock_max, $unit)
+                : null;
             $stockState = 'ok';
             $stockStateLabel = 'Disponible';
             if ($stockDisponible <= 0) {
@@ -162,7 +165,7 @@ class ProductoController extends Controller
                     : null,
                 'imagen_path' => $imagePath,
                 'imagen_url' => asset($imagePath),
-                'unidad' => $row->unidad !== null && trim((string) $row->unidad) !== '' ? trim((string) $row->unidad) : null,
+                'unidad' => $unit,
                 'impuesto_id' => $row->impuesto_id !== null ? (int) $row->impuesto_id : null,
                 'impuesto_nombre' => $row->impuesto_nombre !== null ? trim((string) $row->impuesto_nombre) : null,
                 'impuesto_label' => $row->impuesto_nombre !== null
@@ -188,22 +191,22 @@ class ProductoController extends Controller
                 'precio_ves' => $precioVes !== null ? number_format((float) $precioVes, 2, '.', '') : null,
                 'precio_ves_label' => $precioVes !== null ? number_format((float) $precioVes, 2, ',', '.') : 'N/D',
                 // Compatibilidad: stock_total refleja disponible para que el listado quede en vivo.
-                'stock_total' => number_format($stockDisponible, 4, '.', ''),
-                'stock_total_label' => number_format($stockDisponible, 2, ',', '.'),
-                'stock_disponible' => number_format($stockDisponible, 4, '.', ''),
-                'stock_disponible_label' => number_format($stockDisponible, 2, ',', '.'),
-                'stock_fisico' => number_format($stockFisico, 4, '.', ''),
-                'stock_fisico_label' => number_format($stockFisico, 2, ',', '.'),
-                'stock_reservado' => number_format($stockReservado, 4, '.', ''),
-                'stock_reservado_label' => number_format($stockReservado, 2, ',', '.'),
+                'stock_total' => InventoryNumberFormatter::formatQuantity($stockDisponible, $unit),
+                'stock_total_label' => InventoryNumberFormatter::labelQuantity($stockDisponible, $unit),
+                'stock_disponible' => InventoryNumberFormatter::formatQuantity($stockDisponible, $unit),
+                'stock_disponible_label' => InventoryNumberFormatter::labelQuantity($stockDisponible, $unit),
+                'stock_fisico' => InventoryNumberFormatter::formatQuantity($stockFisico, $unit),
+                'stock_fisico_label' => InventoryNumberFormatter::labelQuantity($stockFisico, $unit),
+                'stock_reservado' => InventoryNumberFormatter::formatQuantity($stockReservado, $unit),
+                'stock_reservado_label' => InventoryNumberFormatter::labelQuantity($stockReservado, $unit),
                 'stock_estado' => $stockState,
                 'stock_estado_label' => $stockStateLabel,
                 'stock_origen' => trim((string) ($stockSnapshot['stock_origen'] ?? 'stock')),
                 'compuesto_sin_componentes' => (bool) ($stockSnapshot['compuesto_sin_componentes'] ?? false),
-                'stock_min' => number_format($stockMin, 4, '.', ''),
-                'stock_min_label' => number_format($stockMin, 2, ',', '.'),
-                'stock_max' => $stockMax !== null ? number_format($stockMax, 4, '.', '') : null,
-                'stock_max_label' => $stockMax !== null ? number_format($stockMax, 2, ',', '.') : null,
+                'stock_min' => InventoryNumberFormatter::formatQuantity($stockMin, $unit),
+                'stock_min_label' => InventoryNumberFormatter::labelQuantity($stockMin, $unit),
+                'stock_max' => $stockMax !== null ? InventoryNumberFormatter::formatQuantity($stockMax, $unit) : null,
+                'stock_max_label' => $stockMax !== null ? InventoryNumberFormatter::labelQuantity($stockMax, $unit) : null,
                 'componentes_total' => (int) ($row->componentes_total ?? 0),
                 'listas_total' => (int) ($row->listas_total ?? 0),
                 'activo' => (bool) $row->activo,
@@ -212,6 +215,10 @@ class ProductoController extends Controller
                 'actualizado_el' => $row->updated_at ? date('d/m/Y h:i A', strtotime((string) $row->updated_at)) : null,
             ];
         })->values();
+
+        $totalStockSum = Schema::hasTable('stock')
+            ? (float) DB::table('stock')->sum('cantidad')
+            : 0.0;
 
         return response()->json([
             'rows' => $rows,
@@ -223,6 +230,11 @@ class ProductoController extends Controller
             ],
             'filters' => [
                 'q' => $search,
+            ],
+            'summary' => [
+                'total_items' => (int) DB::table('productos')->count('id'),
+                'total_stock' => round($totalStockSum, InventoryNumberFormatter::QUANTITY_DECIMALS),
+                'total_stock_label' => InventoryNumberFormatter::labelGenericQuantity($totalStockSum),
             ],
         ]);
     }
@@ -254,7 +266,7 @@ class ProductoController extends Controller
             ->selectRaw('sr.producto_id, SUM(sr.cantidad) as reservado')
             ->groupBy('sr.producto_id')
             ->pluck('reservado', 'sr.producto_id')
-            ->map(static fn ($qty): float => round((float) $qty, 4))
+            ->map(static fn ($qty): float => round((float) $qty, InventoryNumberFormatter::QUANTITY_DECIMALS))
             ->all();
     }
 
@@ -287,7 +299,7 @@ class ProductoController extends Controller
 
         $products = DB::table('productos')
             ->whereIn('id', $safeIds)
-            ->get(['id', 'nombre', 'tipo_producto', 'modo_composicion']);
+            ->get(['id', 'nombre', 'unidad', 'tipo_producto', 'modo_composicion']);
 
         $composition = [];
         $componentDrivenIds = [];
@@ -299,6 +311,7 @@ class ProductoController extends Controller
             $composition[$productId] = [
                 'id' => $productId,
                 'nombre' => trim((string) ($row->nombre ?? '')),
+                'unidad' => $row->unidad !== null ? trim((string) $row->unidad) : null,
                 'tipo_producto' => $tipo,
                 'modo_composicion' => $modo,
                 'componentes' => [],
@@ -313,8 +326,15 @@ class ProductoController extends Controller
         }
 
         $componentRows = DB::table('producto_componentes')
+            ->join('productos as componente', 'componente.id', '=', 'producto_componentes.producto_componente_id')
             ->whereIn('producto_padre_id', $componentDrivenIds)
-            ->get(['producto_padre_id', 'producto_componente_id', 'cantidad', 'merma_pct']);
+            ->get([
+                'producto_padre_id',
+                'producto_componente_id',
+                'cantidad',
+                'merma_pct',
+                'componente.unidad as componente_unidad',
+            ]);
 
         foreach ($componentRows as $row) {
             $parentId = (int) $row->producto_padre_id;
@@ -323,15 +343,22 @@ class ProductoController extends Controller
                 continue;
             }
 
-            $baseQty = round((float) ($row->cantidad ?? 0), 4);
+            $componentUnit = $row->componente_unidad !== null ? trim((string) $row->componente_unidad) : null;
+            $baseQty = InventoryNumberFormatter::roundQuantity((float) ($row->cantidad ?? 0), $componentUnit);
             $mermaPct = round((float) ($row->merma_pct ?? 0), 2);
-            $requiredPerUnit = round($baseQty * (1 + ($mermaPct / 100)), 4);
+            $requiredPerUnit = InventoryNumberFormatter::roundQuantity($baseQty * (1 + ($mermaPct / 100)), $componentUnit);
             if ($requiredPerUnit <= 0) {
                 continue;
             }
 
-            $current = round((float) ($composition[$parentId]['componentes'][$componentId] ?? 0), 4);
-            $composition[$parentId]['componentes'][$componentId] = round($current + $requiredPerUnit, 4);
+            $current = InventoryNumberFormatter::roundQuantity(
+                (float) ($composition[$parentId]['componentes'][$componentId] ?? 0),
+                $componentUnit
+            );
+            $composition[$parentId]['componentes'][$componentId] = InventoryNumberFormatter::roundQuantity(
+                $current + $requiredPerUnit,
+                $componentUnit
+            );
         }
 
         return $composition;
@@ -392,9 +419,10 @@ class ProductoController extends Controller
             );
 
             if (!$isComponentDriven) {
-                $stockFisico = round((float) ($stockTotals[$productId] ?? 0), 4);
-                $stockReserved = round((float) ($reservedTotals[$productId] ?? 0), 4);
-                $stockAvailable = round(max(0, $stockFisico - $stockReserved), 4);
+                $unit = $meta['unidad'] ?? null;
+                $stockFisico = InventoryNumberFormatter::roundQuantity((float) ($stockTotals[$productId] ?? 0), $unit);
+                $stockReserved = InventoryNumberFormatter::roundQuantity((float) ($reservedTotals[$productId] ?? 0), $unit);
+                $stockAvailable = InventoryNumberFormatter::roundQuantity(max(0, $stockFisico - $stockReserved), $unit);
                 $result[$productId] = [
                     'stock_total' => $stockAvailable,
                     'stock_fisico' => $stockFisico,
@@ -423,19 +451,20 @@ class ProductoController extends Controller
 
             $maxUnitsByStockTotal = null;
             $maxUnitsByStockAvailable = null;
+            $parentUnit = $meta['unidad'] ?? null;
             foreach ($components as $componentProductId => $requiredPerUnitRaw) {
                 $componentId = (int) $componentProductId;
-                $requiredPerUnit = round((float) $requiredPerUnitRaw, 4);
+                $requiredPerUnit = round((float) $requiredPerUnitRaw, InventoryNumberFormatter::QUANTITY_DECIMALS);
                 if ($componentId <= 0 || $requiredPerUnit <= 0) {
                     continue;
                 }
 
-                $componentStockTotal = round((float) ($stockTotals[$componentId] ?? 0), 4);
-                $componentStockReserved = round((float) ($reservedTotals[$componentId] ?? 0), 4);
-                $componentStockAvailable = round(max(0, $componentStockTotal - $componentStockReserved), 4);
+                $componentStockTotal = round((float) ($stockTotals[$componentId] ?? 0), InventoryNumberFormatter::QUANTITY_DECIMALS);
+                $componentStockReserved = round((float) ($reservedTotals[$componentId] ?? 0), InventoryNumberFormatter::QUANTITY_DECIMALS);
+                $componentStockAvailable = round(max(0, $componentStockTotal - $componentStockReserved), InventoryNumberFormatter::QUANTITY_DECIMALS);
 
-                $unitsByTotal = round(max(0, $componentStockTotal / $requiredPerUnit), 4);
-                $unitsByAvailable = round(max(0, $componentStockAvailable / $requiredPerUnit), 4);
+                $unitsByTotal = InventoryNumberFormatter::normalizeDerivedQuantity(max(0, $componentStockTotal / $requiredPerUnit), $parentUnit);
+                $unitsByAvailable = InventoryNumberFormatter::normalizeDerivedQuantity(max(0, $componentStockAvailable / $requiredPerUnit), $parentUnit);
 
                 $maxUnitsByStockTotal = $maxUnitsByStockTotal === null
                     ? $unitsByTotal
@@ -445,9 +474,9 @@ class ProductoController extends Controller
                     : min($maxUnitsByStockAvailable, $unitsByAvailable);
             }
 
-            $stockFisico = round(max(0, (float) ($maxUnitsByStockTotal ?? 0)), 4);
-            $stockAvailable = round(max(0, (float) ($maxUnitsByStockAvailable ?? 0)), 4);
-            $stockReserved = round(max(0, $stockFisico - $stockAvailable), 4);
+            $stockFisico = InventoryNumberFormatter::normalizeDerivedQuantity(max(0, (float) ($maxUnitsByStockTotal ?? 0)), $parentUnit);
+            $stockAvailable = InventoryNumberFormatter::normalizeDerivedQuantity(max(0, (float) ($maxUnitsByStockAvailable ?? 0)), $parentUnit);
+            $stockReserved = InventoryNumberFormatter::roundQuantity(max(0, $stockFisico - $stockAvailable), $parentUnit);
 
             $result[$productId] = [
                 'stock_total' => $stockAvailable,
@@ -547,7 +576,8 @@ class ProductoController extends Controller
                 ];
             })->values();
 
-        $monedas = collect(self::SUPPORTED_CURRENCIES)->map(static fn (string $currency): array => [
+        $availableCurrencies = $this->availablePricingCurrencies();
+        $monedas = collect($availableCurrencies)->map(static fn (string $currency): array => [
             'codigo' => $currency,
             'label' => $currency,
         ])->values();
@@ -560,7 +590,7 @@ class ProductoController extends Controller
             ->values();
 
         $tasasVes = [];
-        foreach (self::SUPPORTED_CURRENCIES as $currency) {
+        foreach ($availableCurrencies as $currency) {
             $rate = $this->resolveRateToVes($currency);
             $tasasVes[$currency] = $rate !== null ? number_format($rate, 2, '.', '') : null;
         }
@@ -630,7 +660,7 @@ class ProductoController extends Controller
             ->map(static fn ($item): array => [
                 'id' => (int) $item->id,
                 'producto_componente_id' => (int) $item->producto_componente_id,
-                'cantidad' => number_format((float) $item->cantidad, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity((float) $item->cantidad, $item->componente_unidad ?? null),
                 'merma_pct' => number_format((float) $item->merma_pct, 2, '.', ''),
                 'componente_sku' => trim((string) $item->componente_sku),
                 'componente_nombre' => trim((string) $item->componente_nombre),
@@ -672,6 +702,8 @@ class ProductoController extends Controller
                     'pp.activo',
                     'pv.rif as proveedor_rif',
                     'pv.razon_social as proveedor_razon_social',
+                    'pv.email as proveedor_email',
+                    'pv.telefono as proveedor_telefono',
                 ])
                 ->map(static fn ($item): array => [
                     'proveedor_id' => (int) $item->proveedor_id,
@@ -683,6 +715,8 @@ class ProductoController extends Controller
                     'activo' => (bool) $item->activo,
                     'proveedor_rif' => trim((string) ($item->proveedor_rif ?? '')),
                     'proveedor_razon_social' => trim((string) ($item->proveedor_razon_social ?? '')),
+                    'proveedor_email' => $item->proveedor_email !== null ? trim((string) $item->proveedor_email) : null,
+                    'proveedor_telefono' => $item->proveedor_telefono !== null ? trim((string) $item->proveedor_telefono) : null,
                 ])->values()->all();
         }
 
@@ -708,8 +742,10 @@ class ProductoController extends Controller
                 'redondear_precio' => (bool) ($row->redondear_precio ?? false),
                 'redondeo_precision' => number_format((float) ($row->redondeo_precision ?? 0.01), 2, '.', ''),
                 'precio_base' => number_format((float) $row->precio_base, 2, '.', ''),
-                'stock_min' => number_format((float) ($row->stock_min ?? 0), 4, '.', ''),
-                'stock_max' => $row->stock_max !== null ? number_format((float) $row->stock_max, 4, '.', '') : null,
+                'stock_min' => InventoryNumberFormatter::formatQuantity((float) ($row->stock_min ?? 0), $row->unidad ?? null),
+                'stock_max' => $row->stock_max !== null
+                    ? InventoryNumberFormatter::formatQuantity((float) $row->stock_max, $row->unidad ?? null)
+                    : null,
                 'activo' => (bool) $row->activo,
                 'componentes' => $componentes,
                 'precios' => $precios,
@@ -907,31 +943,13 @@ class ProductoController extends Controller
 
     public function destroy(Request $request, Producto $producto): JsonResponse
     {
-        if (DB::table('producto_componentes')->where('producto_componente_id', '=', $producto->id)->exists()) {
+        $blockingRelations = $this->resolveBlockingDeleteRelations((int) $producto->id);
+        if ($blockingRelations !== []) {
             return response()->json([
                 'ok' => false,
-                'message' => 'No se puede eliminar: este producto se usa como componente de otro producto compuesto.',
-            ], 409);
-        }
-
-        if (DB::table('ventas_detalle')->where('producto_id', '=', $producto->id)->exists()) {
-            return response()->json([
-                'ok' => false,
-                'message' => 'No se puede eliminar: el producto tiene ventas registradas.',
-            ], 409);
-        }
-
-        if (DB::table('inventario_movimientos')->where('producto_id', '=', $producto->id)->exists()) {
-            return response()->json([
-                'ok' => false,
-                'message' => 'No se puede eliminar: el producto tiene movimientos de inventario.',
-            ], 409);
-        }
-
-        if (DB::table('transferencias')->where('producto_id', '=', $producto->id)->exists()) {
-            return response()->json([
-                'ok' => false,
-                'message' => 'No se puede eliminar: el producto tiene transferencias registradas.',
+                'message' => 'No se puede eliminar porque el producto tiene relaciones activas que afectarian la integridad de los datos.',
+                'relations' => $blockingRelations,
+                'can_deactivate' => (bool) $producto->activo,
             ], 409);
         }
 
@@ -979,6 +997,49 @@ class ProductoController extends Controller
         return response()->json([
             'ok' => true,
             'message' => 'Producto eliminado correctamente.',
+        ]);
+    }
+
+    public function deactivate(Request $request, Producto $producto): JsonResponse
+    {
+        if (! $producto->activo) {
+            return response()->json([
+                'ok' => true,
+                'message' => 'El producto ya estaba desactivado.',
+            ]);
+        }
+
+        $oldSnapshot = $this->snapshotProducto((int) $producto->id);
+
+        try {
+            DB::beginTransaction();
+
+            $producto->forceFill([
+                'activo' => false,
+            ])->save();
+
+            $this->writeAudit(
+                $request,
+                'update',
+                (int) $producto->id,
+                $oldSnapshot,
+                $this->snapshotProducto((int) $producto->id),
+                'Desactivacion de producto por bloqueo de eliminacion'
+            );
+
+            DB::commit();
+        } catch (\Throwable $exception) {
+            DB::rollBack();
+
+            return response()->json([
+                'ok' => false,
+                'message' => 'No se pudo desactivar el producto en este momento.',
+            ], 500);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Producto desactivado correctamente.',
         ]);
     }
 
@@ -1087,7 +1148,7 @@ class ProductoController extends Controller
         if ($payload['moneda'] === 'VEF') {
             $payload['moneda'] = 'VES';
         }
-        if (!in_array($payload['moneda'], self::SUPPORTED_CURRENCIES, true)) {
+        if (!in_array($payload['moneda'], $this->availablePricingCurrencies(), true)) {
             throw ValidationException::withMessages([
                 'moneda' => 'La moneda seleccionada no esta habilitada para calcular precios.',
             ]);
@@ -1103,9 +1164,25 @@ class ProductoController extends Controller
             $payload['redondeo_precision'] = 0.01;
         }
         $payload['precio_base'] = isset($payload['precio_base']) ? round((float) $payload['precio_base'], 2) : 0.0;
-        $payload['stock_min'] = isset($payload['stock_min']) ? round((float) $payload['stock_min'], 4) : 0.0;
+        InventoryNumberFormatter::ensureQuantityMatchesUnit(
+            $payload['stock_min'] ?? null,
+            $payload['unidad'],
+            'stock_min',
+            'El stock minimo debe ser entero para la unidad seleccionada.'
+        );
+        if (isset($payload['stock_max']) && $payload['stock_max'] !== '' && $payload['stock_max'] !== null) {
+            InventoryNumberFormatter::ensureQuantityMatchesUnit(
+                $payload['stock_max'],
+                $payload['unidad'],
+                'stock_max',
+                'El stock maximo debe ser entero para la unidad seleccionada.'
+            );
+        }
+        $payload['stock_min'] = isset($payload['stock_min'])
+            ? InventoryNumberFormatter::roundQuantity((float) $payload['stock_min'], $payload['unidad'])
+            : 0.0;
         $payload['stock_max'] = isset($payload['stock_max']) && $payload['stock_max'] !== ''
-            ? round((float) $payload['stock_max'], 4)
+            ? InventoryNumberFormatter::roundQuantity((float) $payload['stock_max'], $payload['unidad'])
             : null;
         $payload['activo'] = (bool) ($payload['activo'] ?? true);
         $payload['usar_imagen_default'] = (bool) ($payload['usar_imagen_default'] ?? false);
@@ -1187,7 +1264,7 @@ class ProductoController extends Controller
 
             $normalized[] = [
                 'producto_componente_id' => $componenteId,
-                'cantidad' => round($cantidad, 4),
+                'cantidad' => (float) $cantidad,
                 'merma_pct' => round($merma, 2),
             ];
         }
@@ -1196,21 +1273,37 @@ class ProductoController extends Controller
             return [];
         }
 
-        $tipos = DB::table('productos')
+        $products = DB::table('productos')
             ->whereIn('id', array_column($normalized, 'producto_componente_id'))
-            ->pluck('tipo_producto', 'id');
+            ->get(['id', 'tipo_producto', 'unidad'])
+            ->keyBy('id');
 
         foreach ($normalized as $item) {
             $id = (int) $item['producto_componente_id'];
-            $tipo = (string) ($tipos[$id] ?? '');
+            $product = $products->get($id);
+            $tipo = (string) ($product->tipo_producto ?? '');
             if ($tipo !== 'simple') {
                 throw ValidationException::withMessages([
                     'componentes' => 'Solo se permiten productos simples como componentes.',
                 ]);
             }
+
+            InventoryNumberFormatter::ensureQuantityMatchesUnit(
+                $item['cantidad'],
+                $product?->unidad,
+                'componentes',
+                'La cantidad del componente debe respetar la unidad configurada del producto simple.'
+            );
         }
 
-        return $normalized;
+        return array_map(static function (array $item) use ($products): array {
+            $product = $products->get((int) $item['producto_componente_id']);
+
+            return [
+                ...$item,
+                'cantidad' => InventoryNumberFormatter::roundQuantity((float) $item['cantidad'], $product?->unidad),
+            ];
+        }, $normalized);
     }
 
     /**
@@ -1282,7 +1375,7 @@ class ProductoController extends Controller
             if ($moneda === 'VEF') {
                 $moneda = 'VES';
             }
-            if (!in_array($moneda, self::SUPPORTED_CURRENCIES, true)) {
+            if (!in_array($moneda, $this->availablePricingCurrencies(), true)) {
                 $moneda = 'USD';
             }
 
@@ -1396,7 +1489,7 @@ class ProductoController extends Controller
         $rows = array_map(static fn ($item): array => [
             'producto_padre_id' => $productoId,
             'producto_componente_id' => (int) $item['producto_componente_id'],
-            'cantidad' => round((float) $item['cantidad'], 4),
+            'cantidad' => (float) $item['cantidad'],
             'merma_pct' => round((float) $item['merma_pct'], 2),
             'created_at' => $now,
             'updated_at' => $now,
@@ -1639,6 +1732,10 @@ class ProductoController extends Controller
             return 1.0;
         }
 
+        if (!Schema::hasTable('tasas_cambio')) {
+            return null;
+        }
+
         $direct = DB::table('tasas_cambio')
             ->where('aprobado', '=', 1)
             ->where('moneda_origen', '=', $from)
@@ -1665,6 +1762,110 @@ class ProductoController extends Controller
     }
 
     /**
+     * @return array<int, string>
+     */
+    private function availablePricingCurrencies(): array
+    {
+        $currencies = ['VES'];
+
+        if (!Schema::hasTable('tasas_cambio')) {
+            return $currencies;
+        }
+
+        $rows = DB::table('tasas_cambio')
+            ->where('aprobado', '=', 1)
+            ->get(['moneda_origen', 'moneda_destino']);
+
+        foreach ($rows as $row) {
+            foreach (['moneda_origen', 'moneda_destino'] as $field) {
+                $currency = strtoupper(trim((string) ($row->{$field} ?? '')));
+                if ($currency === '' || $currency === 'VEF') {
+                    $currency = 'VES';
+                }
+                if ($currency !== '') {
+                    $currencies[] = $currency;
+                }
+            }
+        }
+
+        return collect($currencies)
+            ->map(static fn (string $currency): string => strtoupper(trim($currency)))
+            ->filter(static fn (string $currency): bool => $currency !== '')
+            ->unique()
+            ->filter(fn (string $currency): bool => $currency === 'VES' || $this->resolveRateToVes($currency) !== null)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array<int, array<string, string>>
+     */
+    private function resolveBlockingDeleteRelations(int $productoId): array
+    {
+        $relations = [];
+
+        $checks = [
+            [
+                'table' => 'producto_componentes',
+                'column' => 'producto_componente_id',
+                'label' => 'Componentes de productos compuestos',
+            ],
+            [
+                'table' => 'ventas_detalle',
+                'column' => 'producto_id',
+                'label' => 'Ventas registradas',
+            ],
+            [
+                'table' => 'inventario_movimientos',
+                'column' => 'producto_id',
+                'label' => 'Movimientos de inventario',
+            ],
+            [
+                'table' => 'transferencias',
+                'column' => 'producto_id',
+                'label' => 'Transferencias',
+            ],
+            [
+                'table' => 'stock',
+                'column' => 'producto_id',
+                'label' => 'Stock registrado',
+            ],
+            [
+                'table' => 'stock_reservas',
+                'column' => 'producto_id',
+                'label' => 'Reservas de stock',
+            ],
+            [
+                'table' => 'tienda_pedido_items',
+                'column' => 'producto_id',
+                'label' => 'Pedidos de tienda en linea',
+            ],
+            [
+                'table' => 'tienda_carrito_items',
+                'column' => 'producto_id',
+                'label' => 'Carritos de tienda en linea',
+            ],
+        ];
+
+        foreach ($checks as $check) {
+            $table = (string) $check['table'];
+            $column = (string) $check['column'];
+            if (!Schema::hasTable($table) || !Schema::hasColumn($table, $column)) {
+                continue;
+            }
+
+            if (DB::table($table)->where($column, '=', $productoId)->exists()) {
+                $relations[] = [
+                    'table' => $table,
+                    'label' => (string) $check['label'],
+                ];
+            }
+        }
+
+        return $relations;
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     private function snapshotProducto(int $productoId): ?array
@@ -1675,6 +1876,7 @@ class ProductoController extends Controller
                 'id',
                 'sku',
                 'nombre',
+                'unidad',
                 'categoria_id',
                 'impuesto_id',
                 'tipo_producto',
@@ -1710,8 +1912,10 @@ class ProductoController extends Controller
             'redondear_precio' => (bool) ($row->redondear_precio ?? false),
             'redondeo_precision' => number_format((float) ($row->redondeo_precision ?? 0.01), 2, '.', ''),
             'precio_base' => number_format((float) $row->precio_base, 2, '.', ''),
-            'stock_min' => number_format((float) ($row->stock_min ?? 0), 4, '.', ''),
-            'stock_max' => $row->stock_max !== null ? number_format((float) $row->stock_max, 4, '.', '') : null,
+            'stock_min' => InventoryNumberFormatter::formatQuantity((float) ($row->stock_min ?? 0), $row->unidad ?? null),
+            'stock_max' => $row->stock_max !== null
+                ? InventoryNumberFormatter::formatQuantity((float) $row->stock_max, $row->unidad ?? null)
+                : null,
             'activo' => (bool) $row->activo,
             'proveedores' => $this->snapshotProveedores((int) $row->id),
         ];

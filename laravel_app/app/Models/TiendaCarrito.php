@@ -14,8 +14,6 @@ class TiendaCarrito extends Model
         'sucursal_origen_id',
         'equipo_origen_id',
         'cliente_id',
-        'cliente_documento',
-        'cliente_nombre',
         'expires_at',
         'lock_equipo_id',
         'lock_expires_at',

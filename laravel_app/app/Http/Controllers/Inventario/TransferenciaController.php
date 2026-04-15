@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Inventario;
 
 use App\Http\Controllers\Controller;
+use App\Support\InventoryNumberFormatter;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -95,7 +96,10 @@ class TransferenciaController extends Controller
 
         $rows = collect($paginator->items())->map(function (object $row): array {
             $estado = trim((string) $row->estado);
-            $cantidad = round((float) $row->cantidad, 4);
+            $unit = $row->producto_unidad !== null && trim((string) $row->producto_unidad) !== ''
+                ? trim((string) $row->producto_unidad)
+                : null;
+            $cantidad = InventoryNumberFormatter::roundQuantity((float) $row->cantidad, $unit);
             $moneda = strtoupper(trim((string) ($row->producto_moneda ?? 'VES')));
             if ($moneda === '' || $moneda === 'VEF') {
                 $moneda = 'VES';
@@ -114,8 +118,8 @@ class TransferenciaController extends Controller
                 'producto_id' => (int) $row->producto_id,
                 'almacen_origen_id' => (int) $row->almacen_origen_id,
                 'almacen_destino_id' => (int) $row->almacen_destino_id,
-                'cantidad' => number_format($cantidad, 4, '.', ''),
-                'cantidad_label' => number_format($cantidad, 4, ',', '.'),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($cantidad, $unit),
+                'cantidad_label' => InventoryNumberFormatter::labelQuantity($cantidad, $unit),
                 'estado' => $estado,
                 'estado_label' => $this->stateLabel($estado),
                 'estado_badge' => $this->stateBadge($estado),
@@ -126,9 +130,7 @@ class TransferenciaController extends Controller
                 'usuario_nombre' => $usuarioNombre,
                 'producto_sku' => trim((string) $row->producto_sku),
                 'producto_nombre' => trim((string) $row->producto_nombre),
-                'producto_unidad' => $row->producto_unidad !== null && trim((string) $row->producto_unidad) !== ''
-                    ? trim((string) $row->producto_unidad)
-                    : null,
+                'producto_unidad' => $unit,
                 'producto_moneda' => $moneda,
                 'producto_activo' => (bool) $row->producto_activo,
                 'origen_codigo' => trim((string) $row->origen_codigo),
@@ -158,7 +160,33 @@ class TransferenciaController extends Controller
             'filters' => [
                 'q' => $search,
             ],
+            'summary' => $this->transferSummary(),
         ]);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function transferSummary(): array
+    {
+        $counts = DB::table('transferencias')
+            ->select('estado')
+            ->selectRaw('COUNT(*) as total')
+            ->groupBy('estado')
+            ->pluck('total', 'estado');
+
+        $iniciadas = (int) ($counts['iniciada'] ?? 0);
+        $enTransito = (int) ($counts['en_transito'] ?? 0);
+        $completadas = (int) ($counts['completada'] ?? 0);
+        $rechazadas = (int) ($counts['rechazada'] ?? 0);
+
+        return [
+            'total_transferencias' => $iniciadas + $enTransito + $completadas + $rechazadas,
+            'iniciadas' => $iniciadas,
+            'en_transito' => $enTransito,
+            'completadas' => $completadas,
+            'rechazadas' => $rechazadas,
+        ];
     }
 
     public function options(): JsonResponse
@@ -246,8 +274,8 @@ class TransferenciaController extends Controller
                     'moneda' => $currency,
                     'codigo_barras' => $barcode,
                     'codigo_qr' => $qr,
-                    'costo_base' => number_format((float) ($row->costo_base ?? 0), 4, '.', ''),
-                    'costo_base_label' => number_format((float) ($row->costo_base ?? 0), 4, ',', '.'),
+                    'costo_base' => InventoryNumberFormatter::formatMoney((float) ($row->costo_base ?? 0)),
+                    'costo_base_label' => InventoryNumberFormatter::labelMoney((float) ($row->costo_base ?? 0)),
                     'tipo_producto' => trim((string) $row->tipo_producto),
                     'modo_composicion' => trim((string) $row->modo_composicion),
                     'activo' => (bool) $row->activo,
@@ -294,7 +322,7 @@ class TransferenciaController extends Controller
                 'producto_id' => $payload['producto_id'],
                 'almacen_origen_id' => $payload['almacen_origen_id'],
                 'almacen_destino_id' => $payload['almacen_destino_id'],
-                'cantidad' => number_format($payload['cantidad'], 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($payload['cantidad'], $payload['producto_unidad']),
                 'estado' => $payload['estado'],
                 'usuario_id' => $payload['usuario_id'],
                 'referencia' => $payload['referencia'],
@@ -413,7 +441,7 @@ class TransferenciaController extends Controller
                     'producto_id' => $payload['producto_id'],
                     'almacen_origen_id' => $payload['almacen_origen_id'],
                     'almacen_destino_id' => $payload['almacen_destino_id'],
-                    'cantidad' => number_format($payload['cantidad'], 4, '.', ''),
+                    'cantidad' => InventoryNumberFormatter::formatQuantity($payload['cantidad'], $payload['producto_unidad']),
                     'estado' => $payload['estado'],
                     'usuario_id' => $payload['usuario_id'],
                     'referencia' => $payload['referencia'],
@@ -471,6 +499,13 @@ class TransferenciaController extends Controller
 
     public function destroy(Request $request, int $transferencia): JsonResponse
     {
+        if (trim((string) $request->input('confirmation', '')) !== 'CONFIRMAR') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Para eliminar esta transferencia debes escribir CONFIRMAR en mayuscula.',
+            ], 422);
+        }
+
         $before = $this->snapshotTransfer($transferencia);
         if ($before === null) {
             return response()->json([
@@ -606,13 +641,22 @@ class TransferenciaController extends Controller
             ]);
         }
 
+        $unit = $this->resolveProductUnit((int) $payload['producto_id']);
+        InventoryNumberFormatter::ensureQuantityMatchesUnit(
+            $payload['cantidad'] ?? null,
+            $unit,
+            'cantidad',
+            'La cantidad debe ser entera para la unidad seleccionada.'
+        );
+
         $date = $this->parseTransferDate(isset($payload['fecha_transferencia']) ? (string) $payload['fecha_transferencia'] : null);
 
         return [
             'producto_id' => (int) $payload['producto_id'],
             'almacen_origen_id' => $originId,
             'almacen_destino_id' => $destinationId,
-            'cantidad' => round((float) $payload['cantidad'], 4),
+            'cantidad' => InventoryNumberFormatter::roundQuantity((float) $payload['cantidad'], $unit),
+            'producto_unidad' => $unit,
             'estado' => trim((string) $payload['estado']),
             'referencia' => isset($payload['referencia']) && trim((string) $payload['referencia']) !== ''
                 ? trim((string) $payload['referencia'])
@@ -649,7 +693,8 @@ class TransferenciaController extends Controller
         float $quantity,
         bool $reverse
     ): array {
-        $safeQuantity = round(abs($quantity), 4);
+        $unit = $this->resolveProductUnit($productId);
+        $safeQuantity = InventoryNumberFormatter::roundQuantity(abs($quantity), $unit);
         if ($safeQuantity <= 0) {
             throw new RuntimeException('La cantidad de transferencia debe ser mayor a cero.');
         }
@@ -681,28 +726,28 @@ class TransferenciaController extends Controller
             throw new RuntimeException('No fue posible preparar los registros de stock para la transferencia.');
         }
 
-        $originOldQty = round((float) $originRow->cantidad, 4);
-        $originOldCost = round((float) ($originRow->costo_promedio ?? 0), 4);
-        $destinationOldQty = round((float) $destinationRow->cantidad, 4);
-        $destinationOldCost = round((float) ($destinationRow->costo_promedio ?? 0), 4);
+        $originOldQty = InventoryNumberFormatter::roundQuantity((float) $originRow->cantidad, $unit);
+        $originOldCost = InventoryNumberFormatter::roundMoney((float) ($originRow->costo_promedio ?? 0));
+        $destinationOldQty = InventoryNumberFormatter::roundQuantity((float) $destinationRow->cantidad, $unit);
+        $destinationOldCost = InventoryNumberFormatter::roundMoney((float) ($destinationRow->costo_promedio ?? 0));
 
         $originDelta = $reverse ? $safeQuantity : ($safeQuantity * -1);
         $destinationDelta = $reverse ? ($safeQuantity * -1) : $safeQuantity;
 
-        $originNewQty = round($originOldQty + $originDelta, 4);
-        $destinationNewQty = round($destinationOldQty + $destinationDelta, 4);
+        $originNewQty = InventoryNumberFormatter::roundQuantity($originOldQty + $originDelta, $unit);
+        $destinationNewQty = InventoryNumberFormatter::roundQuantity($destinationOldQty + $destinationDelta, $unit);
 
-        if ($originNewQty < -0.0001) {
+        if ($originNewQty < 0) {
             throw new RuntimeException('La transferencia deja el stock origen en negativo.');
         }
-        if ($destinationNewQty < -0.0001) {
+        if ($destinationNewQty < 0) {
             throw new RuntimeException('No hay stock suficiente en el almacen destino para revertir la transferencia.');
         }
 
-        if (abs($originNewQty) < 0.0001) {
+        if ((float) $originNewQty === 0.0) {
             $originNewQty = 0.0;
         }
-        if (abs($destinationNewQty) < 0.0001) {
+        if ((float) $destinationNewQty === 0.0) {
             $destinationNewQty = 0.0;
         }
 
@@ -710,7 +755,7 @@ class TransferenciaController extends Controller
             ->where('almacen_id', '=', $originWarehouseId)
             ->where('producto_id', '=', $productId)
             ->update([
-                'cantidad' => number_format($originNewQty, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($originNewQty, $unit),
                 'actualizado_en' => now(),
             ]);
 
@@ -718,7 +763,7 @@ class TransferenciaController extends Controller
             ->where('almacen_id', '=', $destinationWarehouseId)
             ->where('producto_id', '=', $productId)
             ->update([
-                'cantidad' => number_format($destinationNewQty, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($destinationNewQty, $unit),
                 'actualizado_en' => now(),
             ]);
 
@@ -727,28 +772,28 @@ class TransferenciaController extends Controller
                 'origen' => [
                     'almacen_id' => $originWarehouseId,
                     'producto_id' => $productId,
-                    'cantidad' => number_format($originOldQty, 4, '.', ''),
-                    'costo_promedio' => number_format($originOldCost, 4, '.', ''),
+                    'cantidad' => InventoryNumberFormatter::formatQuantity($originOldQty, $unit),
+                    'costo_promedio' => InventoryNumberFormatter::formatMoney($originOldCost),
                 ],
                 'destino' => [
                     'almacen_id' => $destinationWarehouseId,
                     'producto_id' => $productId,
-                    'cantidad' => number_format($destinationOldQty, 4, '.', ''),
-                    'costo_promedio' => number_format($destinationOldCost, 4, '.', ''),
+                    'cantidad' => InventoryNumberFormatter::formatQuantity($destinationOldQty, $unit),
+                    'costo_promedio' => InventoryNumberFormatter::formatMoney($destinationOldCost),
                 ],
             ],
             'stock_after' => [
                 'origen' => [
                     'almacen_id' => $originWarehouseId,
                     'producto_id' => $productId,
-                    'cantidad' => number_format($originNewQty, 4, '.', ''),
-                    'costo_promedio' => number_format($originOldCost, 4, '.', ''),
+                    'cantidad' => InventoryNumberFormatter::formatQuantity($originNewQty, $unit),
+                    'costo_promedio' => InventoryNumberFormatter::formatMoney($originOldCost),
                 ],
                 'destino' => [
                     'almacen_id' => $destinationWarehouseId,
                     'producto_id' => $productId,
-                    'cantidad' => number_format($destinationNewQty, 4, '.', ''),
-                    'costo_promedio' => number_format($destinationOldCost, 4, '.', ''),
+                    'cantidad' => InventoryNumberFormatter::formatQuantity($destinationNewQty, $unit),
+                    'costo_promedio' => InventoryNumberFormatter::formatMoney($destinationOldCost),
                 ],
             ],
         ];
@@ -769,8 +814,8 @@ class TransferenciaController extends Controller
         DB::table('stock')->insert([
             'almacen_id' => $warehouseId,
             'producto_id' => $productId,
-            'cantidad' => '0.0000',
-            'costo_promedio' => '0.0000',
+            'cantidad' => '0',
+            'costo_promedio' => '0.00',
             'actualizado_en' => now(),
         ]);
 
@@ -843,6 +888,7 @@ class TransferenciaController extends Controller
                 't.created_at',
                 'p.sku as producto_sku',
                 'p.nombre as producto_nombre',
+                'p.unidad as producto_unidad',
                 'ao.codigo as origen_codigo',
                 'ao.nombre as origen_nombre',
                 'ad.codigo as destino_codigo',
@@ -864,12 +910,23 @@ class TransferenciaController extends Controller
             'producto' => trim((string) $row->producto_sku) . ' | ' . trim((string) $row->producto_nombre),
             'almacen_origen' => trim((string) $row->origen_codigo) . ' | ' . trim((string) $row->origen_nombre),
             'almacen_destino' => trim((string) $row->destino_codigo) . ' | ' . trim((string) $row->destino_nombre),
-            'cantidad' => number_format((float) $row->cantidad, 4, '.', ''),
+            'cantidad' => InventoryNumberFormatter::formatQuantity((float) $row->cantidad, $row->producto_unidad ?? null),
             'estado' => trim((string) $row->estado),
             'referencia' => $row->referencia !== null ? trim((string) $row->referencia) : null,
             'usuario' => $usuario,
             'created_at' => $row->created_at ? date('Y-m-d H:i:s', strtotime((string) $row->created_at)) : null,
         ];
+    }
+
+    private function resolveProductUnit(int $productId): ?string
+    {
+        if ($productId <= 0) {
+            return null;
+        }
+
+        $unit = DB::table('productos')->where('id', '=', $productId)->value('unidad');
+
+        return $unit !== null ? trim((string) $unit) : null;
     }
 
     /**

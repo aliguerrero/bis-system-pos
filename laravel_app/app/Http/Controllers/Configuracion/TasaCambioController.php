@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Configuracion;
 
 use App\Http\Controllers\Controller;
 use App\Models\TasaCambio;
+use App\Support\PosAdminApprovalService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\QueryException;
@@ -55,6 +56,11 @@ class TasaCambioController extends Controller
      * @var array<int, string>
      */
     private const QUICK_WRITE_DENIED_ROLE_NAMES = ['cajero', 'cajera'];
+
+    public function __construct(
+        private readonly PosAdminApprovalService $posAdminApprovals
+    ) {
+    }
 
     public function list(Request $request): JsonResponse
     {
@@ -305,19 +311,29 @@ class TasaCambioController extends Controller
 
     public function quickAutoRefresh(Request $request): JsonResponse
     {
-        if (($forbidden = $this->guardQuickRatesWriteAccess($request)) !== null) {
-            return $forbidden;
-        }
-
         $pairs = $this->quickPairMap();
         $pairKeys = array_keys($pairs);
 
         $payload = $request->validate([
             'pair_key' => ['nullable', Rule::in($pairKeys)],
             'fecha' => ['nullable', 'date'],
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
         ], [
             'pair_key.in' => 'El par solicitado no es valido para la utilidad rapida.',
+            'admin_password.min' => 'La clave de administrador ingresada no es valida.',
         ]);
+
+        $approvalPayload = $this->buildQuickRatesAutoApprovalPayload(
+            isset($payload['pair_key']) ? (string) $payload['pair_key'] : ''
+        );
+        if (($forbidden = $this->guardQuickRatesWriteAccess(
+            $request,
+            $approvalPayload,
+            $this->buildQuickRatesAutoApprovalContextKey($approvalPayload)
+        )) !== null) {
+            return $forbidden;
+        }
 
         if (isset($payload['pair_key']) && trim((string) $payload['pair_key']) !== '') {
             $selected = (string) $payload['pair_key'];
@@ -966,7 +982,7 @@ class TasaCambioController extends Controller
                 throw $exception;
             }
 
-            Log::warning("Retry {$provider} without SSL verification (local environment).", [
+            Log::warning("Retry {$provider} without SSL verification (local/localhost context).", [
                 'url' => $url,
                 'error' => $exception->getMessage(),
             ]);
@@ -1019,7 +1035,7 @@ class TasaCambioController extends Controller
                 throw $exception;
             }
 
-            Log::warning("Retry {$provider} without SSL verification (local environment).", [
+            Log::warning("Retry {$provider} without SSL verification (local/localhost context).", [
                 'url' => $url,
                 'error' => $exception->getMessage(),
             ]);
@@ -1031,7 +1047,7 @@ class TasaCambioController extends Controller
     private function canRetryWithoutSslVerify(ConnectionException $exception): bool
     {
         $retryEnabled = (bool) config('services.tasas_cambio.retry_without_ssl_verify', true);
-        if (! $retryEnabled || ! app()->environment('local')) {
+        if (! $retryEnabled) {
             return false;
         }
 
@@ -1042,7 +1058,14 @@ class TasaCambioController extends Controller
             || str_contains($message, 'unable to get local issuer');
     }
 
-    private function guardQuickRatesWriteAccess(Request $request): ?JsonResponse
+    /**
+     * @param  array<string, mixed>|null  $approvalPayload
+     */
+    private function guardQuickRatesWriteAccess(
+        Request $request,
+        ?array $approvalPayload = null,
+        ?string $approvalContextKey = null
+    ): ?JsonResponse
     {
         $user = $request->user();
         if ($user === null || !isset($user->id)) {
@@ -1052,14 +1075,104 @@ class TasaCambioController extends Controller
             ], 403);
         }
 
-        if ($this->isQuickRatesWriteDenied((int) $user->id)) {
+        $userId = (int) $user->id;
+        if ($this->isQuickRatesWriteDenied($userId)) {
+            $approvalRequestId = (int) $request->integer('approval_request_id', 0);
+            if ($approvalRequestId > 0 && is_array($approvalPayload)) {
+                $approvedRequest = $this->posAdminApprovals->validateApprovedRequest(
+                    $approvalRequestId,
+                    PosAdminApprovalService::ACTION_RATES_AUTO_UPDATE,
+                    $userId,
+                    null,
+                    $approvalPayload,
+                    $approvalContextKey
+                );
+
+                if ($approvedRequest !== null) {
+                    $this->posAdminApprovals->consumeApprovedRequest((int) $approvedRequest->id);
+
+                    return null;
+                }
+
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'La aprobacion remota ya no es valida para actualizar tasas.',
+                ], 422);
+            }
+
+            if (is_array($approvalPayload)) {
+                $latestApprovedRequest = $this->posAdminApprovals->findLatestApprovedRequest(
+                    PosAdminApprovalService::ACTION_RATES_AUTO_UPDATE,
+                    $userId,
+                    null,
+                    $approvalPayload,
+                    $approvalContextKey
+                );
+
+                if ($latestApprovedRequest !== null) {
+                    $this->posAdminApprovals->consumeApprovedRequest((int) $latestApprovedRequest->id);
+
+                    return null;
+                }
+
+                $latestApprovedByAction = $this->posAdminApprovals->findLatestApprovedRequestForAction(
+                    PosAdminApprovalService::ACTION_RATES_AUTO_UPDATE,
+                    $userId,
+                    null
+                );
+                if ($latestApprovedByAction !== null) {
+                    $this->posAdminApprovals->consumeApprovedRequest((int) $latestApprovedByAction->id);
+
+                    return null;
+                }
+            }
+
+            $adminPassword = trim((string) $request->input('admin_password', ''));
+            if ($adminPassword !== '') {
+                $adminUserId = $this->posAdminApprovals->resolveAdminUserIdByPassword($adminPassword);
+                if ($adminUserId !== null && $adminUserId > 0) {
+                    return null;
+                }
+
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Clave admin incorrecta para actualizar tasas.',
+                ], 422);
+            }
+
             return response()->json([
                 'ok' => false,
-                'message' => 'La sesion de caja solo permite visualizar tasas.',
+                'requires_admin_authorization' => true,
+                'message' => 'La sesion de caja requiere autorizacion admin para actualizar tasas automaticamente.',
             ], 403);
         }
 
         return null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildQuickRatesAutoApprovalPayload(string $pairKey = ''): array
+    {
+        $normalizedPairKey = trim($pairKey);
+
+        return [
+            'scope' => $normalizedPairKey === '' ? 'all' : 'single',
+            'pair_key' => $normalizedPairKey,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function buildQuickRatesAutoApprovalContextKey(array $payload): string
+    {
+        $pairKey = trim((string) ($payload['pair_key'] ?? ''));
+
+        return $pairKey !== ''
+            ? 'quick_rates_auto:' . $pairKey
+            : 'quick_rates_auto:all';
     }
 
     private function isQuickRatesWriteDenied(int $userId): bool

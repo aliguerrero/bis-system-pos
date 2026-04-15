@@ -56,4 +56,20 @@ return [
         'binance_pay_types' => env('EXCHANGE_BINANCE_PAY_TYPES', ''),
     ],
 
+    'tienda_online_routing' => [
+        'base_url' => env('TIENDA_ONLINE_ROUTING_BASE_URL', 'https://router.project-osrm.org'),
+        'base_urls' => array_values(array_filter(array_map(
+            static fn ($value): string => trim((string) $value),
+            explode(',', (string) env(
+                'TIENDA_ONLINE_ROUTING_BASE_URLS',
+                'https://router.project-osrm.org,https://routing.openstreetmap.de/routed-bike,https://routing.openstreetmap.de/routed-car'
+            ))
+        ))),
+        'profile' => env('TIENDA_ONLINE_ROUTING_PROFILE', 'driving'),
+        'timeout' => (int) env('TIENDA_ONLINE_ROUTING_TIMEOUT', 3),
+        'retry_attempts' => (int) env('TIENDA_ONLINE_ROUTING_RETRY_ATTEMPTS', 0),
+        'retry_sleep_ms' => (int) env('TIENDA_ONLINE_ROUTING_RETRY_SLEEP_MS', 250),
+        'require_exact' => filter_var(env('TIENDA_ONLINE_ROUTING_REQUIRE_EXACT', true), FILTER_VALIDATE_BOOL),
+    ],
+
 ];

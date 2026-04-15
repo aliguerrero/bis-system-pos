@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Support\PosEquipoRegistry;
+use App\Support\UserAccessService;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -10,7 +11,8 @@ use Symfony\Component\HttpFoundation\Response;
 class EnsureDeviceIsRegistered
 {
     public function __construct(
-        private readonly PosEquipoRegistry $equipoRegistry
+        private readonly PosEquipoRegistry $equipoRegistry,
+        private readonly UserAccessService $userAccess
     ) {
     }
 
@@ -30,9 +32,29 @@ class EnsureDeviceIsRegistered
             return $next($request);
         }
 
+        $user = $request->user();
+        if ($user !== null) {
+            $roleNames = $this->userAccess->resolveRoleNames((int) $user->id);
+            if (!$this->userAccess->requiresRegisteredDevice($roleNames)) {
+                if ($request->routeIs('device.register') || $request->routeIs('device.register.store')) {
+                    return redirect()->to($this->userAccess->resolveLandingUrl($roleNames));
+                }
+
+                $request->session()->forget([
+                    'device_registration_pending',
+                    'device_registration_passkey',
+                    'device_registration_bootstrap_pending',
+                ]);
+
+                return $next($request);
+            }
+        }
+
         $isDeviceRegisterRoute = $request->routeIs('device.register') || $request->routeIs('device.register.store');
         $isPending = (bool) $request->session()->get('device_registration_pending', false);
-        $token = $request->cookie('pos_equipo_token') ?? $request->session()->get('pos_equipo_token');
+        $hasBootstrapPending = (bool) $request->session()->get('device_registration_bootstrap_pending', false);
+        $isBootstrapRetry = (bool) $request->query('_device_bootstrap_retry', false);
+        $token = $this->equipoRegistry->extractToken($request);
 
         if (!empty($token)) {
             $request->headers->set(PosEquipoRegistry::HEADER_NAME, $token);
@@ -45,9 +67,12 @@ class EnsureDeviceIsRegistered
                         'device_registration_passkey',
                     ]);
                 }
+                if ($hasBootstrapPending) {
+                    $request->session()->forget('device_registration_bootstrap_pending');
+                }
 
                 if ($isDeviceRegisterRoute) {
-                    return redirect()->route('dashboard');
+                    return redirect()->to($this->userAccess->resolveLandingUrlForUser($request->user()));
                 }
 
                 return $next($request);
@@ -71,36 +96,19 @@ class EnsureDeviceIsRegistered
             }
         }
 
-        $recoveredToken = null;
-        $user = $request->user();
-        $ownerUserId = $user && isset($user->id) ? (int) $user->id : null;
-        $recovered = $this->equipoRegistry->recoverPermanentDeviceForRequest($request, $ownerUserId);
-        if (is_array($recovered) && isset($recovered['token']) && isset($recovered['equipo']) && is_array($recovered['equipo'])) {
-            $recoveredToken = trim((string) $recovered['token']);
-            if ($recoveredToken !== '') {
-                $request->session()->put('pos_equipo_token', $recoveredToken);
-                $request->session()->put('pos_equipo_modo', (string) (($recovered['equipo']['tipo_registro'] ?? PosEquipoRegistry::MODE_PERMANENTE)));
-                $request->session()->put('pos_equipo_nombre', (string) (($recovered['equipo']['nombre'] ?? '')));
-                $request->headers->set(PosEquipoRegistry::HEADER_NAME, $recoveredToken);
-
-                if ($isPending) {
-                    $request->session()->forget([
-                        'device_registration_pending',
-                        'device_registration_passkey',
-                    ]);
-                }
-
-                if ($isDeviceRegisterRoute) {
-                    $redirect = redirect()->route('dashboard');
-                    $redirect->withCookie(cookie('pos_equipo_token', $recoveredToken, 5256000)); // 10 years in minutes.
-                    return $redirect;
-                }
-
-                $response = $next($request);
-                $response->headers->setCookie(cookie('pos_equipo_token', $recoveredToken, 5256000));
-                return $response;
-            }
+        if ($hasBootstrapPending && !$isDeviceRegisterRoute && !$isBootstrapRetry) {
+            $request->session()->forget('device_registration_bootstrap_pending');
+            return redirect()->to($request->fullUrlWithQuery([
+                '_device_bootstrap_retry' => 1,
+            ]));
         }
+
+        $request->session()->forget('device_registration_bootstrap_pending');
+        $request->session()->forget([
+            'pos_equipo_token',
+            'pos_equipo_modo',
+            'pos_equipo_nombre',
+        ]);
 
         if (! $isPending) {
             $request->session()->put('device_registration_pending', true);

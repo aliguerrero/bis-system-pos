@@ -84,6 +84,16 @@ class MasterCatalogController extends Controller
             'active_column' => 'activo',
             'search_columns' => ['nombre', 'tipo', 'moneda'],
         ],
+        'cuentas_financieras' => [
+            'table' => 'cuentas_financieras',
+            'label' => 'Cuentas Financieras',
+            'icon' => 'bi-bank',
+            'group' => 'Tesoreria',
+            'description' => 'Cuentas operativas y saldos por metodo de pago, banco, caja o billetera.',
+            'order_by' => 'id',
+            'active_column' => 'activo',
+            'search_columns' => ['nombre', 'institucion', 'titular', 'numero_cuenta', 'moneda'],
+        ],
         'pos_equipos_comercial' => [
             'table' => 'pos_equipos',
             'label' => 'Equipos POS',
@@ -135,7 +145,7 @@ class MasterCatalogController extends Controller
         ],
     ];
 
-    public function index(): View
+    public function index(Request $request): View
     {
         $catalog = [];
         /** @var array<string, array<int, array<string, mixed>>> $grouped */
@@ -160,10 +170,15 @@ class MasterCatalogController extends Controller
             $grouped[(string) $definition['group']][] = $item;
         }
 
+        $requestedKey = trim((string) $request->query('table', ''));
+        $defaultKey = array_key_exists($requestedKey, $catalog)
+            ? $requestedKey
+            : array_key_first($catalog);
+
         return view('configuracion.maestras', [
             'catalog' => $catalog,
             'groupedCatalog' => $grouped,
-            'defaultKey' => array_key_first($catalog),
+            'defaultKey' => $defaultKey,
         ]);
     }
 

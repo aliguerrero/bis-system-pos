@@ -19,6 +19,7 @@ class TiendaOnlineCartService
     public const STATE_EXPIRED = 'expirado';
     public const STATE_CANCELED = 'cancelado';
     private const POS_LOCK_MINUTES = 12;
+    private const EDITOR_POSTER_ASSET_DIR = 'uploads/tienda-online/poster-assets';
 
     /**
      * @var array<string, float>
@@ -122,19 +123,34 @@ class TiendaOnlineCartService
             return [];
         }
         $publicBase = $this->normalizePublicBaseUrl((string) ($this->getConfig()['url_publica_base'] ?? ''));
+        $columns = Schema::getColumnListing('sucursales');
+        $hasActiveColumn = in_array('activo', $columns, true);
+        $selects = ['id', 'codigo', 'nombre'];
+        foreach ([
+            'direccion',
+            'activo',
+            'tienda_online_habilitada',
+            'tienda_online_slug',
+            'tienda_latitud',
+            'tienda_longitud',
+            'tienda_whatsapp_url',
+            'delivery_activo',
+            'delivery_tarifa_km_publica',
+            'delivery_dispatch_mode',
+        ] as $column) {
+            if (in_array($column, $columns, true)) {
+                $selects[] = $column;
+            }
+        }
 
-        return DB::table('sucursales')
-            ->orderByDesc('activo')
+        $query = DB::table('sucursales');
+        if ($hasActiveColumn) {
+            $query->orderByDesc('activo');
+        }
+
+        return $query
             ->orderBy('nombre')
-            ->get([
-                'id',
-                'codigo',
-                'nombre',
-                'direccion',
-                'activo',
-                'tienda_online_habilitada',
-                'tienda_online_slug',
-            ])
+            ->get($selects)
             ->map(function (object $row) use ($publicBase): array {
                 $slug = trim((string) ($row->tienda_online_slug ?? ''));
                 $url = $slug !== '' ? $this->buildPublicStoreUrl($slug, $publicBase) : null;
@@ -148,6 +164,12 @@ class TiendaOnlineCartService
                     'tienda_online_habilitada' => (bool) ($row->tienda_online_habilitada ?? false),
                     'tienda_online_slug' => $slug,
                     'url_publica' => $url,
+                    'tienda_latitud' => $row->tienda_latitud !== null ? round((float) $row->tienda_latitud, 8) : null,
+                    'tienda_longitud' => $row->tienda_longitud !== null ? round((float) $row->tienda_longitud, 8) : null,
+                    'tienda_whatsapp_url' => trim((string) ($row->tienda_whatsapp_url ?? '')),
+                    'delivery_activo' => (bool) ($row->delivery_activo ?? false),
+                    'delivery_tarifa_km_publica' => number_format((float) ($row->delivery_tarifa_km_publica ?? 0), 2, '.', ''),
+                    'delivery_dispatch_mode' => trim((string) ($row->delivery_dispatch_mode ?? 'manual')) ?: 'manual',
                 ];
             })
             ->values()
@@ -162,11 +184,22 @@ class TiendaOnlineCartService
         if (!Schema::hasTable('sucursales')) {
             return;
         }
+        $columns = Schema::getColumnListing('sucursales');
+        $hasEnabledColumn = in_array('tienda_online_habilitada', $columns, true);
+        $hasSlugColumn = in_array('tienda_online_slug', $columns, true);
+        $hasLatColumn = in_array('tienda_latitud', $columns, true);
+        $hasLngColumn = in_array('tienda_longitud', $columns, true);
+        $hasWhatsappColumn = in_array('tienda_whatsapp_url', $columns, true);
+        $hasDeliveryActiveColumn = in_array('delivery_activo', $columns, true);
+        $hasDeliveryRateColumn = in_array('delivery_tarifa_km_publica', $columns, true);
+        $hasDeliveryModeColumn = in_array('delivery_dispatch_mode', $columns, true);
 
-        $usedSlugs = DB::table('sucursales')
-            ->pluck('tienda_online_slug', 'id')
-            ->mapWithKeys(static fn ($slug, $id): array => [(int) $id => Str::lower(trim((string) $slug))])
-            ->all();
+        $usedSlugs = $hasSlugColumn
+            ? DB::table('sucursales')
+                ->pluck('tienda_online_slug', 'id')
+                ->mapWithKeys(static fn ($slug, $id): array => [(int) $id => Str::lower(trim((string) $slug))])
+                ->all()
+            : [];
 
         foreach ($rows as $row) {
             $branchId = (int) ($row['id'] ?? 0);
@@ -175,20 +208,58 @@ class TiendaOnlineCartService
             }
 
             $enabled = !empty($row['tienda_online_habilitada']);
-            $rawSlug = trim((string) ($row['tienda_online_slug'] ?? ''));
-            $slug = $this->normalizeBranchSlug($rawSlug, $branchId);
-            if ($slug === '') {
-                $slug = $this->defaultBranchSlug($branchId);
+            $branchUpdate = [];
+
+            if ($hasSlugColumn) {
+                $rawSlug = trim((string) ($row['tienda_online_slug'] ?? ''));
+                $slug = $this->normalizeBranchSlug($rawSlug, $branchId);
+                if ($slug === '') {
+                    $slug = $this->defaultBranchSlug($branchId);
+                }
+                $slug = $this->dedupeSlug($slug, $branchId, $usedSlugs);
+                $usedSlugs[$branchId] = $slug;
+                $branchUpdate['tienda_online_slug'] = Str::limit($slug, 120, '');
             }
-            $slug = $this->dedupeSlug($slug, $branchId, $usedSlugs);
-            $usedSlugs[$branchId] = $slug;
+            if ($hasEnabledColumn) {
+                $branchUpdate['tienda_online_habilitada'] = $enabled ? 1 : 0;
+            }
+            if ($hasLatColumn && array_key_exists('tienda_latitud', $row)) {
+                $branchUpdate['tienda_latitud'] = trim((string) ($row['tienda_latitud'] ?? '')) !== ''
+                    ? number_format((float) str_replace(',', '.', (string) $row['tienda_latitud']), 8, '.', '')
+                    : null;
+            }
+            if ($hasLngColumn && array_key_exists('tienda_longitud', $row)) {
+                $branchUpdate['tienda_longitud'] = trim((string) ($row['tienda_longitud'] ?? '')) !== ''
+                    ? number_format((float) str_replace(',', '.', (string) $row['tienda_longitud']), 8, '.', '')
+                    : null;
+            }
+            if ($hasWhatsappColumn && array_key_exists('tienda_whatsapp_url', $row)) {
+                $branchUpdate['tienda_whatsapp_url'] = trim((string) ($row['tienda_whatsapp_url'] ?? '')) !== ''
+                    ? Str::limit(trim((string) $row['tienda_whatsapp_url']), 220, '')
+                    : null;
+            }
+            if ($hasDeliveryActiveColumn && array_key_exists('delivery_activo', $row)) {
+                $branchUpdate['delivery_activo'] = !empty($row['delivery_activo']) ? 1 : 0;
+            }
+            if ($hasDeliveryRateColumn && array_key_exists('delivery_tarifa_km_publica', $row)) {
+                $branchUpdate['delivery_tarifa_km_publica'] = number_format((float) str_replace(',', '.', (string) ($row['delivery_tarifa_km_publica'] ?? 0)), 2, '.', '');
+            }
+            if ($hasDeliveryModeColumn && array_key_exists('delivery_dispatch_mode', $row)) {
+                $branchUpdate['delivery_dispatch_mode'] = Str::limit(
+                    in_array(Str::lower(trim((string) ($row['delivery_dispatch_mode'] ?? 'manual'))), ['manual', 'cola_abierta', 'automatica'], true)
+                        ? Str::lower(trim((string) $row['delivery_dispatch_mode']))
+                        : 'manual',
+                    24,
+                    ''
+                );
+            }
+            if ($branchUpdate === []) {
+                continue;
+            }
 
             DB::table('sucursales')
                 ->where('id', '=', $branchId)
-                ->update([
-                    'tienda_online_habilitada' => $enabled ? 1 : 0,
-                    'tienda_online_slug' => Str::limit($slug, 120, ''),
-                ]);
+                ->update($branchUpdate);
         }
     }
 
@@ -200,23 +271,37 @@ class TiendaOnlineCartService
         if (!Schema::hasTable('sucursales')) {
             return null;
         }
+        if (!Schema::hasColumn('sucursales', 'tienda_online_slug')) {
+            return null;
+        }
 
         $cleanSlug = Str::lower(trim($slug));
         if ($cleanSlug === '') {
             return null;
         }
 
+        $columns = Schema::getColumnListing('sucursales');
+        $selects = ['id', 'codigo', 'nombre'];
+        foreach ([
+            'direccion',
+            'activo',
+            'tienda_online_habilitada',
+            'tienda_online_slug',
+            'tienda_latitud',
+            'tienda_longitud',
+            'tienda_whatsapp_url',
+            'delivery_activo',
+            'delivery_tarifa_km_publica',
+            'delivery_dispatch_mode',
+        ] as $column) {
+            if (in_array($column, $columns, true)) {
+                $selects[] = $column;
+            }
+        }
+
         $row = DB::table('sucursales')
             ->where('tienda_online_slug', '=', $cleanSlug)
-            ->first([
-                'id',
-                'codigo',
-                'nombre',
-                'direccion',
-                'activo',
-                'tienda_online_habilitada',
-                'tienda_online_slug',
-            ]);
+            ->first($selects);
         if ($row === null) {
             return null;
         }
@@ -229,6 +314,12 @@ class TiendaOnlineCartService
             'activo' => (bool) ($row->activo ?? true),
             'tienda_online_habilitada' => (bool) ($row->tienda_online_habilitada ?? false),
             'tienda_online_slug' => trim((string) ($row->tienda_online_slug ?? '')),
+            'tienda_latitud' => $row->tienda_latitud !== null ? round((float) $row->tienda_latitud, 8) : null,
+            'tienda_longitud' => $row->tienda_longitud !== null ? round((float) $row->tienda_longitud, 8) : null,
+            'tienda_whatsapp_url' => trim((string) ($row->tienda_whatsapp_url ?? '')),
+            'delivery_activo' => (bool) ($row->delivery_activo ?? false),
+            'delivery_tarifa_km_publica' => number_format((float) ($row->delivery_tarifa_km_publica ?? 0), 2, '.', ''),
+            'delivery_dispatch_mode' => trim((string) ($row->delivery_dispatch_mode ?? 'manual')) ?: 'manual',
         ];
     }
 
@@ -339,6 +430,8 @@ class TiendaOnlineCartService
 
         return [
             'branch_id' => $branchId,
+            'ves_to_usd_rate' => number_format($vesToUsdRate, 6, '.', ''),
+            'ves_to_usd_rate_label' => number_format($vesToUsdRate, 6, ',', '.'),
             'products' => $products,
             'categories' => $categories,
         ];
@@ -411,6 +504,8 @@ class TiendaOnlineCartService
             ];
         }
 
+        $order = $this->resolveOrderService()->buildOrderPayloadByCartId((int) $cart->id);
+
         return [
             'ok' => true,
             'status' => 200,
@@ -418,6 +513,7 @@ class TiendaOnlineCartService
                 'scope_token' => $token,
                 'exists' => true,
                 'cart' => $this->buildCartPayload($cart),
+                'order' => $order,
             ],
         ];
     }
@@ -464,6 +560,16 @@ class TiendaOnlineCartService
                 'reset_required' => true,
             ];
         }
+        if ($this->resolveOrderService()->cartHasFrozenOrder((int) $cart->id)) {
+            return [
+                'ok' => false,
+                'status' => 409,
+                'message' => 'Este carrito ya fue confirmado como pedido online y no admite nuevos cambios.',
+                'data' => [
+                    'order' => $this->resolveOrderService()->buildOrderPayloadByCartId((int) $cart->id),
+                ],
+            ];
+        }
 
         $itemsCount = (int) DB::table('tienda_carrito_items')
             ->where('carrito_id', '=', (int) $cart->id)
@@ -476,7 +582,7 @@ class TiendaOnlineCartService
             ];
         }
 
-        $rif = Str::upper(trim($documento));
+        $rif = $this->normalizeCustomerDocument($documento);
         $displayName = trim($nombre);
         if ($rif === '' || $displayName === '') {
             return [
@@ -493,30 +599,17 @@ class TiendaOnlineCartService
             ];
         }
 
-        $customerId = (int) (DB::table('clientes')
-            ->where('rif', '=', $rif)
-            ->value('id') ?? 0);
-        if ($customerId <= 0) {
-            $customerId = (int) DB::table('clientes')->insertGetId([
-                'rif' => $rif,
-                'razon_social' => Str::limit($displayName, 150, ''),
-                'tipo' => 'final',
-                'limite_credito' => number_format(0, 2, '.', ''),
-                'sucursal_id' => $branchId,
-                'activo' => 1,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        $customer = $this->upsertCartCustomer($branchId, $rif, $displayName);
+        $customerId = (int) ($customer['id'] ?? 0);
+        $customerRif = trim((string) ($customer['rif'] ?? $rif));
+        $customerName = trim((string) ($customer['razon_social'] ?? $displayName));
 
         $ttlMinutes = (int) ($this->getConfig()['carrito_ttl_minutos'] ?? 25);
         DB::table('tienda_carritos')
             ->where('id', '=', (int) $cart->id)
             ->update([
                 'estado' => self::STATE_SAVED,
-                'cliente_id' => $customerId,
-                'cliente_documento' => Str::limit($rif, 40, ''),
-                'cliente_nombre' => Str::limit($displayName, 180, ''),
+                'cliente_id' => $customerId > 0 ? $customerId : null,
                 'expires_at' => now()->addMinutes($ttlMinutes),
                 'updated_at' => now(),
             ]);
@@ -531,8 +624,8 @@ class TiendaOnlineCartService
                 'cart' => $fresh !== null ? $this->buildCartPayload($fresh) : null,
                 'cliente' => [
                     'id' => $customerId,
-                    'rif' => $rif,
-                    'razon_social' => $displayName,
+                    'rif' => $customerRif,
+                    'razon_social' => $customerName,
                 ],
             ],
         ];
@@ -566,9 +659,13 @@ class TiendaOnlineCartService
         $hasUpdatedAt = Schema::hasColumn('tienda_carritos', 'updated_at');
         $hasCartItemsTable = Schema::hasTable('tienda_carrito_items');
         $hasClientesTable = Schema::hasTable('clientes');
+        $hasOrdersTable = Schema::hasTable('tienda_pedidos');
         $hasPosEquiposTable = Schema::hasTable('pos_equipos');
         $hasPosCodigo = $hasPosEquiposTable && Schema::hasColumn('pos_equipos', 'codigo');
         $hasPosNombre = $hasPosEquiposTable && Schema::hasColumn('pos_equipos', 'nombre');
+        $hasOrderCartId = $hasOrdersTable && Schema::hasColumn('tienda_pedidos', 'carrito_id');
+        $hasOrderCustomerDocument = $hasOrdersTable && Schema::hasColumn('tienda_pedidos', 'cliente_documento');
+        $hasOrderCustomerName = $hasOrdersTable && Schema::hasColumn('tienda_pedidos', 'cliente_nombre');
 
         try {
             $query = DB::table('tienda_carritos as c')
@@ -602,6 +699,19 @@ class TiendaOnlineCartService
                 ]);
             }
 
+            if ($hasOrderCartId) {
+                $query->leftJoin('tienda_pedidos as tp', 'tp.carrito_id', '=', 'c.id');
+                $query->addSelect([
+                    $hasOrderCustomerDocument ? 'tp.cliente_documento as pedido_cliente_documento' : DB::raw('NULL as pedido_cliente_documento'),
+                    $hasOrderCustomerName ? 'tp.cliente_nombre as pedido_cliente_nombre' : DB::raw('NULL as pedido_cliente_nombre'),
+                ]);
+            } else {
+                $query->addSelect([
+                    DB::raw('NULL as pedido_cliente_documento'),
+                    DB::raw('NULL as pedido_cliente_nombre'),
+                ]);
+            }
+
             if ($hasPosEquiposTable && $hasLockEquipoId) {
                 $query->leftJoin('pos_equipos as pe', 'pe.id', '=', 'c.lock_equipo_id');
                 $query->addSelect([
@@ -626,13 +736,23 @@ class TiendaOnlineCartService
             }
 
             $needle = trim($search);
+            $normalizedNeedle = $this->normalizeLookupNeedle($needle);
+            $cartDocumentExpression = $hasClienteDocumento ? $this->buildSqlCompactLookupExpression('c.cliente_documento') : null;
+            $dbDocumentExpression = $hasClientesTable ? $this->buildSqlCompactLookupExpression('cli.rif') : null;
+            $orderDocumentExpression = $hasOrderCustomerDocument ? $this->buildSqlCompactLookupExpression('tp.cliente_documento') : null;
             if ($needle !== '') {
                 $query->where(function ($builder) use (
                     $needle,
+                    $normalizedNeedle,
                     $hasClienteDocumento,
                     $hasClienteNombre,
                     $hasClientesTable,
-                    $hasScopeToken
+                    $hasScopeToken,
+                    $hasOrderCustomerDocument,
+                    $hasOrderCustomerName,
+                    $cartDocumentExpression,
+                    $dbDocumentExpression,
+                    $orderDocumentExpression
                 ): void {
                     $builder->whereRaw('1 = 0');
                     if ($hasClienteDocumento) {
@@ -646,19 +766,43 @@ class TiendaOnlineCartService
                             ->orWhere('cli.rif', 'like', '%' . $needle . '%')
                             ->orWhere('cli.razon_social', 'like', '%' . $needle . '%');
                     }
+                    if ($hasOrderCustomerDocument) {
+                        $builder->orWhere('tp.cliente_documento', 'like', '%' . $needle . '%');
+                    }
+                    if ($hasOrderCustomerName) {
+                        $builder->orWhere('tp.cliente_nombre', 'like', '%' . $needle . '%');
+                    }
                     if ($hasScopeToken) {
                         $builder->orWhere('c.scope_token', 'like', '%' . $needle . '%');
+                    }
+                    if ($normalizedNeedle !== '') {
+                        if ($cartDocumentExpression !== null) {
+                            $builder->orWhereRaw($cartDocumentExpression . ' like ?', ['%' . $normalizedNeedle . '%']);
+                        }
+                        if ($dbDocumentExpression !== null) {
+                            $builder->orWhereRaw($dbDocumentExpression . ' like ?', ['%' . $normalizedNeedle . '%']);
+                        }
+                        if ($orderDocumentExpression !== null) {
+                            $builder->orWhereRaw($orderDocumentExpression . ' like ?', ['%' . $normalizedNeedle . '%']);
+                        }
                     }
                 });
             }
 
-            return $query
-                ->orderByDesc('c.updated_at')
+            if ($hasUpdatedAt) {
+                $query->orderByDesc('c.updated_at');
+            } elseif ($hasCreatedAt) {
+                $query->orderByDesc('c.created_at');
+            } else {
+                $query->orderByDesc('c.id');
+            }
+
+            $rows = $query
                 ->limit(120)
                 ->get()
                 ->map(function (object $row) use ($equipoId): array {
-                    $customerName = trim((string) ($row->cliente_nombre ?: $row->cliente_db_nombre ?: 'Cliente web'));
-                    $customerDoc = trim((string) ($row->cliente_documento ?: $row->cliente_rif ?: ''));
+                    $customerName = trim((string) ($row->cliente_db_nombre ?: $row->cliente_nombre ?: $row->pedido_cliente_nombre ?: 'Cliente web'));
+                    $customerDoc = trim((string) ($row->cliente_rif ?: $row->cliente_documento ?: $row->pedido_cliente_documento ?: ''));
                     $state = trim((string) ($row->estado ?? self::STATE_SAVED));
                     $lockEquipoId = $row->lock_equipo_id !== null ? (int) $row->lock_equipo_id : null;
                     $lockExpiresAt = $row->lock_expires_at !== null
@@ -703,6 +847,36 @@ class TiendaOnlineCartService
                 })
                 ->values()
                 ->all();
+
+            $orderSummary = $this->resolveOrderService()->buildOrderSummaryByCartIds(
+                collect($rows)->pluck('id')->map(static fn ($id): int => (int) $id)->all()
+            );
+
+            return collect($rows)->map(function (array $row) use ($orderSummary): ?array {
+                $summary = is_array($orderSummary[(int) ($row['id'] ?? 0)] ?? null)
+                    ? $orderSummary[(int) $row['id']]
+                    : null;
+                if ($summary === null) {
+                    return array_merge($row, $this->buildCartTodayTotals(
+                        $this->buildCartPricingSnapshot((int) ($row['id'] ?? 0)),
+                        null
+                    ));
+                }
+                if (in_array(trim((string) ($summary['estado'] ?? '')), [
+                    TiendaOnlineOrderService::ORDER_STATE_FINISHED,
+                    TiendaOnlineOrderService::ORDER_STATE_CANCELED,
+                ], true)) {
+                    return null;
+                }
+
+                $row['pedido_online'] = $summary;
+                $row = array_merge($row, $this->buildCartTodayTotals(
+                    $this->buildCartPricingSnapshot((int) ($row['id'] ?? 0)),
+                    $summary
+                ));
+
+                return $row;
+            })->filter()->values()->all();
         } catch (\Throwable $exception) {
             report($exception);
 
@@ -763,6 +937,7 @@ class TiendaOnlineCartService
             ? $lockExpiresAt->copy()->setTimezone($this->displayTimezone())->format('d/m/Y h:i A')
             : null;
         $payload['bloqueado_en_otra_caja'] = $blockedElsewhere;
+        $payload['pedido_online'] = $this->resolveOrderService()->buildOrderPayloadByCartId($cartId);
 
         return [
             'ok' => true,
@@ -889,7 +1064,7 @@ class TiendaOnlineCartService
     /**
      * @return array<string, mixed>
      */
-    public function deleteCartFromPos(int $cartId, int $branchId): array
+    public function deleteCartFromPos(int $cartId, int $branchId, bool $allowReportedPaymentDeletion = false): array
     {
         $this->cleanupExpiredCarts();
         $cart = $this->findCartById($cartId);
@@ -908,11 +1083,41 @@ class TiendaOnlineCartService
                 'message' => 'No puedes eliminar un carrito cargado en caja. Primero debes liberarlo.',
             ];
         }
+        $order = $this->resolveOrderService()->buildOrderPayloadByCartId($cartId);
+        if (
+            is_array($order)
+            && trim((string) ($order['payment_status'] ?? '')) === TiendaOnlineOrderService::PAYMENT_STATUS_REPORTED
+            && !$allowReportedPaymentDeletion
+        ) {
+            return [
+                'ok' => false,
+                'status' => 409,
+                'message' => 'No puedes eliminar un carrito con pago reportado. Caja debe procesarlo primero.',
+            ];
+        }
 
         $scopeToken = trim((string) ($cart->scope_token ?? ''));
 
         try {
             DB::beginTransaction();
+
+            if (Schema::hasTable('tienda_pedidos')) {
+                $orderRow = DB::table('tienda_pedidos')
+                    ->where('carrito_id', '=', $cartId)
+                    ->first();
+
+                if ($orderRow !== null) {
+                    if (Schema::hasTable('tienda_pedido_items')) {
+                        DB::table('tienda_pedido_items')
+                            ->where('pedido_id', '=', (int) $orderRow->id)
+                            ->delete();
+                    }
+
+                    DB::table('tienda_pedidos')
+                        ->where('id', '=', (int) $orderRow->id)
+                        ->delete();
+                }
+            }
 
             DB::table('tienda_carrito_items')
                 ->where('carrito_id', '=', $cartId)
@@ -982,12 +1187,101 @@ class TiendaOnlineCartService
             ]);
 
         $this->consumeReservationsByScope(trim((string) $cart->scope_token));
+        $this->resolveOrderService()->syncOrderAfterCartConsumed($cartId, $saleId);
 
         return [
             'ok' => true,
             'status' => 200,
             'message' => 'Carrito web consumido correctamente.',
         ];
+    }
+
+    public function resolveCartIdForFinalize(int $branchId, int $equipoId, ?string $scopeToken = null): ?int
+    {
+        $this->cleanupExpiredCarts();
+        if (
+            $branchId <= 0
+            || $equipoId <= 0
+            || !Schema::hasTable('tienda_carritos')
+            || !Schema::hasColumn('tienda_carritos', 'sucursal_origen_id')
+            || !Schema::hasColumn('tienda_carritos', 'estado')
+        ) {
+            return null;
+        }
+
+        $normalizedScopeToken = trim((string) $scopeToken);
+        $hasScopeToken = Schema::hasColumn('tienda_carritos', 'scope_token');
+        $hasLockEquipoId = Schema::hasColumn('tienda_carritos', 'lock_equipo_id');
+        $hasLockExpiresAt = Schema::hasColumn('tienda_carritos', 'lock_expires_at');
+
+        if ($hasScopeToken && $this->isValidScopeToken($normalizedScopeToken)) {
+            $byScope = DB::table('tienda_carritos')
+                ->where('sucursal_origen_id', '=', $branchId)
+                ->where('scope_token', '=', $normalizedScopeToken)
+                ->first();
+
+            if ($byScope !== null) {
+                $state = trim((string) ($byScope->estado ?? ''));
+                $lockEquipoId = $hasLockEquipoId && $byScope->lock_equipo_id !== null ? (int) $byScope->lock_equipo_id : null;
+                $lockExpired = false;
+                if ($hasLockExpiresAt && $byScope->lock_expires_at !== null) {
+                    try {
+                        $lockExpired = Carbon::parse((string) $byScope->lock_expires_at)->isPast();
+                    } catch (\Throwable) {
+                        $lockExpired = false;
+                    }
+                }
+
+                if (
+                    $state === self::STATE_LOCKED_POS
+                    && !$lockExpired
+                    && ($lockEquipoId === null || $lockEquipoId === $equipoId)
+                ) {
+                    return (int) ($byScope->id ?? 0) > 0 ? (int) $byScope->id : null;
+                }
+
+                if (
+                    in_array($state, [self::STATE_SAVED, self::STATE_EDITING], true)
+                    && ($lockEquipoId === null || $lockExpired)
+                ) {
+                    return (int) ($byScope->id ?? 0) > 0 ? (int) $byScope->id : null;
+                }
+            }
+        }
+
+        if (!$hasLockEquipoId) {
+            return null;
+        }
+
+        $lockedRows = DB::table('tienda_carritos')
+            ->where('sucursal_origen_id', '=', $branchId)
+            ->where('estado', '=', self::STATE_LOCKED_POS)
+            ->where('lock_equipo_id', '=', $equipoId)
+            ->orderByDesc('id')
+            ->get(['id', $hasLockExpiresAt ? 'lock_expires_at' : DB::raw('NULL as lock_expires_at')]);
+
+        $validIds = $lockedRows
+            ->filter(function (object $row) use ($hasLockExpiresAt): bool {
+                if (!$hasLockExpiresAt || $row->lock_expires_at === null) {
+                    return true;
+                }
+
+                try {
+                    return !Carbon::parse((string) $row->lock_expires_at)->isPast();
+                } catch (\Throwable) {
+                    return true;
+                }
+            })
+            ->pluck('id')
+            ->map(static fn ($id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->values();
+
+        if ($validIds->count() !== 1) {
+            return null;
+        }
+
+        return $validIds->first();
     }
 
     public function touchPosCartLock(int $cartId, int $branchId, int $equipoId): void
@@ -1025,8 +1319,22 @@ class TiendaOnlineCartService
             ->get(['id', 'scope_token']);
 
         if ($expired->isNotEmpty()) {
-            $ids = $expired->pluck('id')->map(static fn ($id): int => (int) $id)->all();
-            $scopes = $expired
+            $orderSummary = $this->resolveOrderService()->buildOrderSummaryByCartIds(
+                $expired->pluck('id')->map(static fn ($id): int => (int) $id)->all()
+            );
+            $eligible = $expired->filter(function (object $row) use ($orderSummary): bool {
+                $summary = is_array($orderSummary[(int) ($row->id ?? 0)] ?? null)
+                    ? $orderSummary[(int) $row->id]
+                    : null;
+
+                return !is_array($summary)
+                    || in_array(trim((string) ($summary['estado'] ?? '')), [
+                        TiendaOnlineOrderService::ORDER_STATE_FINISHED,
+                        TiendaOnlineOrderService::ORDER_STATE_CANCELED,
+                    ], true);
+            })->values();
+            $ids = $eligible->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+            $scopes = $eligible
                 ->pluck('scope_token')
                 ->map(static fn ($token): string => trim((string) $token))
                 ->filter(static fn (string $token): bool => $token !== '')
@@ -1280,6 +1588,16 @@ class TiendaOnlineCartService
             return '';
         }
 
+        $legacyPrefix = '/' . self::EDITOR_POSTER_ASSET_DIR . '/';
+        $publicPrefix = '/tienda-online/poster-assets/';
+        if (Str::startsWith($value, [$legacyPrefix, self::EDITOR_POSTER_ASSET_DIR . '/'])) {
+            $filename = basename($value);
+            return $this->buildEditorAssetPublicPath($filename);
+        }
+        if (Str::startsWith($value, $publicPrefix)) {
+            $filename = basename($value);
+            return $this->buildEditorAssetPublicPath($filename);
+        }
         if (Str::startsWith($value, '/')) {
             return Str::limit($value, 255, '');
         }
@@ -1327,8 +1645,7 @@ class TiendaOnlineCartService
             default => 'png',
         };
 
-        $relativeDir = 'uploads/tienda-online/poster-assets';
-        $dir = public_path(str_replace('/', DIRECTORY_SEPARATOR, $relativeDir));
+        $dir = public_path(str_replace('/', DIRECTORY_SEPARATOR, self::EDITOR_POSTER_ASSET_DIR));
         if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
             return '';
         }
@@ -1341,7 +1658,42 @@ class TiendaOnlineCartService
             }
         }
 
-        return '/' . $relativeDir . '/' . $filename;
+        return $this->buildEditorAssetPublicPath($filename);
+    }
+
+    public function resolveEditorAssetFilePath(string $filename): ?string
+    {
+        $safeFilename = $this->sanitizeEditorAssetFilename($filename);
+        if ($safeFilename === '') {
+            return null;
+        }
+
+        $fullPath = public_path(str_replace('/', DIRECTORY_SEPARATOR, self::EDITOR_POSTER_ASSET_DIR . '/' . $safeFilename));
+        if (!is_file($fullPath)) {
+            return null;
+        }
+
+        return $fullPath;
+    }
+
+    private function buildEditorAssetPublicPath(string $filename): string
+    {
+        $safeFilename = $this->sanitizeEditorAssetFilename($filename);
+        if ($safeFilename === '') {
+            return '';
+        }
+
+        return '/tienda-online/poster-assets/' . $safeFilename;
+    }
+
+    private function sanitizeEditorAssetFilename(string $filename): string
+    {
+        $safeFilename = basename(trim($filename));
+        if ($safeFilename === '' || !preg_match('/\A[a-f0-9]{40}\.[a-z0-9]{2,10}\z/i', $safeFilename)) {
+            return '';
+        }
+
+        return Str::lower($safeFilename);
     }
 
     /**
@@ -1745,7 +2097,7 @@ class TiendaOnlineCartService
             ->orderByDesc('id')
             ->value('valor');
         if ($direct !== null && (float) $direct > 0) {
-            return $this->rateToVesCache[$currency] = round((float) $direct, 2);
+            return $this->rateToVesCache[$currency] = round((float) $direct, 6);
         }
 
         $reverse = DB::table('tasas_cambio')
@@ -1755,7 +2107,7 @@ class TiendaOnlineCartService
             ->orderByDesc('id')
             ->value('valor');
         if ($reverse !== null && (float) $reverse > 0) {
-            return $this->rateToVesCache[$currency] = round(1 / (float) $reverse, 2);
+            return $this->rateToVesCache[$currency] = round(1 / (float) $reverse, 6);
         }
 
         return $this->rateToVesCache[$currency] = 1.0;
@@ -1768,7 +2120,24 @@ class TiendaOnlineCartService
             return 0.0;
         }
 
-        return round(1 / $usdToVes, 2);
+        return round(1 / $usdToVes, 6);
+    }
+
+    private function convertAmountBetweenCurrencies(float $amount, string $fromCurrency, string $toCurrency): ?float
+    {
+        $from = $this->normalizeCurrencyCode($fromCurrency);
+        $to = $this->normalizeCurrencyCode($toCurrency);
+        if ($from === $to) {
+            return round($amount, 6);
+        }
+
+        $fromToVes = $this->resolveCurrencyToVesRate($from);
+        $toToVes = $this->resolveCurrencyToVesRate($to);
+        if ($fromToVes <= 0 || $toToVes <= 0) {
+            return null;
+        }
+
+        return round(($amount * $fromToVes) / $toToVes, 6);
     }
 
     private function isValidScopeToken(string $token): bool
@@ -1811,8 +2180,6 @@ class TiendaOnlineCartService
                 'sucursal_origen_id' => $branchId,
                 'equipo_origen_id' => null,
                 'cliente_id' => null,
-                'cliente_documento' => null,
-                'cliente_nombre' => null,
                 'expires_at' => now()->addMinutes((int) ($this->getConfig()['carrito_ttl_minutos'] ?? 25)),
                 'lock_equipo_id' => null,
                 'lock_expires_at' => null,
@@ -1839,6 +2206,16 @@ class TiendaOnlineCartService
                 'status' => 409,
                 'message' => 'El carrito ya no esta disponible. Genera uno nuevo.',
                 'reset_required' => true,
+            ];
+        }
+        if ($this->resolveOrderService()->cartHasFrozenOrder((int) $cart->id)) {
+            return [
+                'ok' => false,
+                'status' => 409,
+                'message' => 'Este carrito ya fue convertido en un pedido online y no admite nuevos cambios.',
+                'data' => [
+                    'order' => $this->resolveOrderService()->buildOrderPayloadByCartId((int) $cart->id),
+                ],
             ];
         }
 
@@ -1906,16 +2283,19 @@ class TiendaOnlineCartService
                         continue;
                     }
                     $currency = Str::upper(trim((string) ($product->moneda ?? 'VES')));
-                    $basePrice = round((float) ($product->precio_base ?? 0), 2);
+                    $basePrice = round((float) ($product->precio_base ?? 0), 4);
                     $priceVes = $currency === 'VES'
                         ? $basePrice
                         : round($basePrice * $this->resolveCurrencyToVesRate($currency), 2);
+                    $priceUsd = $this->convertAmountBetweenCurrencies($basePrice, $currency, 'USD');
+                    $priceUsd = round((float) ($priceUsd ?? 0), 4);
                     $taxPct = round((float) ($taxById[(int) ($product->impuesto_id ?? 0)] ?? 0), 2);
                     // precio_base se maneja como precio final con IVA incluido.
                     $priceIncl = round($priceVes, 2);
                     $lineTotal = round($priceIncl * $qty, 2);
+                    $lineTotalUsd = round($priceUsd * $qty, 2);
 
-                    $rows[] = [
+                    $rowData = [
                         'carrito_id' => (int) $cart->id,
                         'producto_id' => $productId,
                         'descripcion' => Str::limit(trim((string) ($product->nombre ?? 'Producto')), 255, ''),
@@ -1927,6 +2307,20 @@ class TiendaOnlineCartService
                         'created_at' => now(),
                         'updated_at' => now(),
                     ];
+                    if (Schema::hasColumn('tienda_carrito_items', 'precio_unitario_base')) {
+                        $rowData['precio_unitario_base'] = number_format($basePrice, 4, '.', '');
+                    }
+                    if (Schema::hasColumn('tienda_carrito_items', 'moneda_base')) {
+                        $rowData['moneda_base'] = $this->normalizeCurrencyCode($currency);
+                    }
+                    if (Schema::hasColumn('tienda_carrito_items', 'precio_unitario_usd')) {
+                        $rowData['precio_unitario_usd'] = number_format($priceUsd, 4, '.', '');
+                    }
+                    if (Schema::hasColumn('tienda_carrito_items', 'total_usd')) {
+                        $rowData['total_usd'] = number_format($lineTotalUsd, 2, '.', '');
+                    }
+
+                    $rows[] = $rowData;
                 }
 
                 if ($rows !== []) {
@@ -1998,39 +2392,115 @@ class TiendaOnlineCartService
             ->first();
     }
 
+    private function resolveOrderService(): TiendaOnlineOrderService
+    {
+        /** @var TiendaOnlineOrderService $service */
+        $service = app(TiendaOnlineOrderService::class);
+
+        return $service;
+    }
+
     /**
      * @return array<string, mixed>
      */
-    private function buildCartPayload(object $cart, bool $withPosShape = false): array
+    private function buildCartPricingSnapshot(int $cartId, bool $withPosShape = false): array
     {
+        $usdToVesRate = $this->resolveCurrencyToVesRate('USD');
+        $vesToUsdRate = $usdToVesRate > 0 ? round(1 / $usdToVesRate, 6) : 0.0;
         $items = DB::table('tienda_carrito_items as i')
             ->leftJoin('productos as p', 'p.id', '=', 'i.producto_id')
-            ->where('i.carrito_id', '=', (int) $cart->id)
+            ->where('i.carrito_id', '=', $cartId)
             ->get([
                 'i.id',
                 'i.producto_id',
                 'i.descripcion',
                 'i.sku',
                 'i.precio_unitario',
+                Schema::hasColumn('tienda_carrito_items', 'precio_unitario_base') ? 'i.precio_unitario_base' : DB::raw('NULL as precio_unitario_base'),
+                Schema::hasColumn('tienda_carrito_items', 'moneda_base') ? 'i.moneda_base' : DB::raw('NULL as moneda_base'),
+                Schema::hasColumn('tienda_carrito_items', 'precio_unitario_usd') ? 'i.precio_unitario_usd' : DB::raw('NULL as precio_unitario_usd'),
                 'i.impuesto_pct',
                 'i.cantidad',
                 'i.total',
+                Schema::hasColumn('tienda_carrito_items', 'total_usd') ? 'i.total_usd' : DB::raw('NULL as total_usd'),
                 'p.impuesto_id',
+                'p.precio_base as producto_precio_base',
+                'p.moneda as producto_moneda',
             ]);
 
-        $total = round((float) $items->sum(static fn (object $row): float => (float) ($row->total ?? 0)), 2);
+        $storedTotal = 0.0;
+        $storedTotalUsd = 0.0;
+        $currentProductsTotalVes = 0.0;
+        $currentProductsTotalUsd = 0.0;
 
-        $rows = $items->map(static function (object $row) use ($withPosShape): array {
+        $rows = $items->map(function (object $row) use (
+            $withPosShape,
+            $vesToUsdRate,
+            &$storedTotal,
+            &$storedTotalUsd,
+            &$currentProductsTotalVes,
+            &$currentProductsTotalUsd
+        ): array {
+            $storedUnit = round((float) ($row->precio_unitario ?? 0), 2);
+            $storedTotalRow = round((float) ($row->total ?? 0), 2);
+            $storedUnitUsd = $row->precio_unitario_usd !== null
+                ? round((float) ($row->precio_unitario_usd ?? 0), 4)
+                : ($vesToUsdRate > 0 ? round($storedUnit * $vesToUsdRate, 4) : 0.0);
+            $storedTotalUsdRow = $row->total_usd !== null
+                ? round((float) ($row->total_usd ?? 0), 2)
+                : ($vesToUsdRate > 0 ? round($storedTotalRow * $vesToUsdRate, 2) : 0.0);
+            $quantity = round((float) ($row->cantidad ?? 0), 4);
+
+            $hasStoredBase = $row->precio_unitario_base !== null && trim((string) ($row->moneda_base ?? '')) !== '';
+            $hasCurrentProduct = $row->producto_id !== null && $row->producto_precio_base !== null;
+            $baseCurrency = $hasStoredBase
+                ? $this->normalizeCurrencyCode((string) ($row->moneda_base ?? 'VES'))
+                : ($hasCurrentProduct
+                    ? $this->normalizeCurrencyCode((string) ($row->producto_moneda ?? 'VES'))
+                    : 'VES');
+            $basePrice = $hasStoredBase
+                ? round((float) ($row->precio_unitario_base ?? 0), 4)
+                : ($hasCurrentProduct ? round((float) ($row->producto_precio_base ?? 0), 4) : $storedUnit);
+            $currentUnitVes = $baseCurrency === 'VES'
+                ? $basePrice
+                : round($basePrice * $this->resolveCurrencyToVesRate($baseCurrency), 2);
+            $currentTotalVes = round($currentUnitVes * $quantity, 2);
+            $currentUnitUsd = $storedUnitUsd > 0
+                ? round($storedUnitUsd, 4)
+                : round((float) ($this->convertAmountBetweenCurrencies($basePrice, $baseCurrency, 'USD') ?? 0), 4);
+            $currentTotalUsd = $storedTotalUsdRow > 0
+                ? round($storedTotalUsdRow, 2)
+                : round($currentUnitUsd * $quantity, 2);
+
+            $storedTotal = round($storedTotal + $storedTotalRow, 2);
+            $storedTotalUsd = round($storedTotalUsd + $storedTotalUsdRow, 2);
+            $currentProductsTotalVes = round($currentProductsTotalVes + $currentTotalVes, 2);
+            $currentProductsTotalUsd = round($currentProductsTotalUsd + $currentTotalUsd, 2);
+
             $base = [
                 'id' => (int) $row->id,
-                'producto_id' => (int) $row->producto_id,
+                'producto_id' => (int) ($row->producto_id ?? 0),
                 'descripcion' => trim((string) ($row->descripcion ?? '')),
                 'sku' => trim((string) ($row->sku ?? '')),
-                'precio_unitario' => number_format((float) ($row->precio_unitario ?? 0), 2, '.', ''),
+                'precio_unitario' => number_format($storedUnit, 2, '.', ''),
+                'precio_unitario_usd' => number_format($storedUnitUsd, 4, '.', ''),
+                'precio_unitario_usd_label' => number_format($storedUnitUsd, 4, ',', '.'),
+                'precio_unitario_hoy_ves' => number_format($currentUnitVes, 2, '.', ''),
+                'precio_unitario_hoy_ves_label' => number_format($currentUnitVes, 2, ',', '.'),
+                'precio_unitario_hoy_usd' => number_format($currentUnitUsd, 2, '.', ''),
+                'precio_unitario_hoy_usd_label' => number_format($currentUnitUsd, 2, ',', '.'),
                 'impuesto_pct' => number_format((float) ($row->impuesto_pct ?? 0), 2, '.', ''),
-                'cantidad' => number_format((float) ($row->cantidad ?? 0), 4, '.', ''),
-                'total' => number_format((float) ($row->total ?? 0), 2, '.', ''),
-                'total_label' => number_format((float) ($row->total ?? 0), 2, ',', '.'),
+                'cantidad' => number_format($quantity, 4, '.', ''),
+                'total' => number_format($storedTotalRow, 2, '.', ''),
+                'total_label' => number_format($storedTotalRow, 2, ',', '.'),
+                'total_usd' => number_format($storedTotalUsdRow, 2, '.', ''),
+                'total_usd_label' => number_format($storedTotalUsdRow, 2, ',', '.'),
+                'total_hoy_ves' => number_format($currentTotalVes, 2, '.', ''),
+                'total_hoy_ves_label' => number_format($currentTotalVes, 2, ',', '.'),
+                'total_hoy_usd' => number_format($currentTotalUsd, 2, '.', ''),
+                'total_hoy_usd_label' => number_format($currentTotalUsd, 2, ',', '.'),
+                'base_price' => number_format($basePrice, 2, '.', ''),
+                'base_currency' => $baseCurrency,
             ];
             if (!$withPosShape) {
                 return $base;
@@ -2038,13 +2508,91 @@ class TiendaOnlineCartService
 
             return array_merge($base, [
                 'tipo_linea' => 'producto',
-                'item_id' => (int) $row->producto_id,
+                'item_id' => (int) ($row->producto_id ?? 0),
                 'descuento' => '0.00',
                 'impuesto_id' => $row->impuesto_id !== null ? (int) $row->impuesto_id : null,
             ]);
         })->values()->all();
 
+        return [
+            'rows' => $rows,
+            'total' => $storedTotal,
+            'total_usd' => $storedTotalUsd,
+            'productos_hoy_ves' => $currentProductsTotalVes,
+            'productos_hoy_usd' => $currentProductsTotalUsd,
+            'tasa_hoy_usd_ves' => round($usdToVesRate, 6),
+            'tasa_hoy_usd_ves_label' => number_format($usdToVesRate, 2, ',', '.'),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $order
+     * @return array<string, mixed>
+     */
+    private function buildCartTodayTotals(array $pricing, ?array $order = null): array
+    {
+        $usdToVesRate = round((float) ($pricing['tasa_hoy_usd_ves'] ?? $this->resolveCurrencyToVesRate('USD')), 6);
+        $vesToUsdRate = $usdToVesRate > 0 ? round(1 / $usdToVesRate, 6) : 0.0;
+        $productsTodayVes = round((float) ($pricing['productos_hoy_ves'] ?? 0), 2);
+        $productsTodayUsd = round((float) ($pricing['productos_hoy_usd'] ?? 0), 2);
+        $hasDelivery = is_array($order)
+            && trim((string) ($order['tipo_entrega'] ?? '')) === 'delivery';
+
+        $deliveryTodayUsd = 0.0;
+        $deliveryTodayVes = 0.0;
+        if ($hasDelivery) {
+            $storedDeliveryUsd = round((float) ($order['delivery_costo_usd'] ?? 0), 2);
+            $storedDeliveryVes = round((float) ($order['delivery_costo_ves'] ?? 0), 2);
+            if ($storedDeliveryUsd > 0) {
+                $deliveryTodayUsd = $storedDeliveryUsd;
+                $deliveryTodayVes = round($storedDeliveryUsd * $usdToVesRate, 2);
+            } else {
+                $deliveryTodayVes = $storedDeliveryVes;
+                $deliveryTodayUsd = $vesToUsdRate > 0 ? round($storedDeliveryVes * $vesToUsdRate, 2) : 0.0;
+            }
+        }
+
+        $totalTodayVes = round($productsTodayVes + $deliveryTodayVes, 2);
+        $totalTodayUsd = round($productsTodayUsd + $deliveryTodayUsd, 2);
+
+        return [
+            'productos_hoy_ves' => number_format($productsTodayVes, 2, '.', ''),
+            'productos_hoy_ves_label' => number_format($productsTodayVes, 2, ',', '.'),
+            'productos_hoy_usd' => number_format($productsTodayUsd, 2, '.', ''),
+            'productos_hoy_usd_label' => number_format($productsTodayUsd, 2, ',', '.'),
+            'delivery_hoy_ves' => number_format($deliveryTodayVes, 2, '.', ''),
+            'delivery_hoy_ves_label' => number_format($deliveryTodayVes, 2, ',', '.'),
+            'delivery_hoy_usd' => number_format($deliveryTodayUsd, 2, '.', ''),
+            'delivery_hoy_usd_label' => number_format($deliveryTodayUsd, 2, ',', '.'),
+            'total_hoy_ves' => number_format($totalTodayVes, 2, '.', ''),
+            'total_hoy_ves_label' => number_format($totalTodayVes, 2, ',', '.'),
+            'total_hoy_usd' => number_format($totalTodayUsd, 2, '.', ''),
+            'total_hoy_usd_label' => number_format($totalTodayUsd, 2, ',', '.'),
+            'tasa_hoy_usd_ves' => number_format($usdToVesRate, 6, '.', ''),
+            'tasa_hoy_usd_ves_label' => number_format($usdToVesRate, 2, ',', '.'),
+        ];
+    }
+
+    private function normalizeCurrencyCode(?string $value): string
+    {
+        $currency = Str::upper(trim((string) $value));
+        if ($currency === '' || $currency === 'VEF') {
+            return 'VES';
+        }
+
+        return $currency;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildCartPayload(object $cart, bool $withPosShape = false): array
+    {
+        $pricing = $this->buildCartPricingSnapshot((int) $cart->id, $withPosShape);
         $state = trim((string) ($cart->estado ?? self::STATE_EDITING));
+        $customer = $this->resolveCartCustomerSnapshot($cart);
+        $order = $this->resolveOrderService()->buildOrderPayloadByCartId((int) $cart->id);
+        $todayTotals = $this->buildCartTodayTotals($pricing, is_array($order) ? $order : null);
 
         return [
             'id' => (int) $cart->id,
@@ -2052,19 +2600,37 @@ class TiendaOnlineCartService
             'estado' => $state,
             'estado_label' => $this->cartStateLabel($state),
             'sucursal_origen_id' => (int) ($cart->sucursal_origen_id ?? 0),
-            'cliente_id' => $cart->cliente_id !== null ? (int) $cart->cliente_id : null,
-            'cliente_documento' => trim((string) ($cart->cliente_documento ?? '')),
-            'cliente_nombre' => trim((string) ($cart->cliente_nombre ?? '')),
+            'cliente_id' => $customer['id'],
+            'cliente_documento' => $customer['documento'],
+            'cliente_nombre' => $customer['nombre'],
+            'cliente_telefono' => $customer['telefono'],
             'lock_equipo_id' => $cart->lock_equipo_id !== null ? (int) $cart->lock_equipo_id : null,
             'lock_expires_at' => $this->formatDisplayDateTime($cart->lock_expires_at, 'Y-m-d H:i:s'),
             'expires_at' => $this->formatDisplayDateTime($cart->expires_at, 'Y-m-d H:i:s'),
             'expires_at_label' => $this->formatDisplayDateTime($cart->expires_at, 'd/m/Y h:i A'),
             'updated_at' => $this->formatDisplayDateTime($cart->updated_at, 'Y-m-d H:i:s'),
             'updated_at_label' => $this->formatDisplayDateTime($cart->updated_at, 'd/m/Y h:i A'),
-            'items_total' => count($rows),
-            'total' => number_format($total, 2, '.', ''),
-            'total_label' => number_format($total, 2, ',', '.'),
-            'items' => $rows,
+            'items_total' => count($pricing['rows']),
+            'total' => number_format((float) ($pricing['total'] ?? 0), 2, '.', ''),
+            'total_label' => number_format((float) ($pricing['total'] ?? 0), 2, ',', '.'),
+            'total_usd' => number_format((float) ($pricing['total_usd'] ?? 0), 2, '.', ''),
+            'total_usd_label' => number_format((float) ($pricing['total_usd'] ?? 0), 2, ',', '.'),
+            'items' => $pricing['rows'],
+            'productos_hoy_ves' => $todayTotals['productos_hoy_ves'],
+            'productos_hoy_ves_label' => $todayTotals['productos_hoy_ves_label'],
+            'productos_hoy_usd' => $todayTotals['productos_hoy_usd'],
+            'productos_hoy_usd_label' => $todayTotals['productos_hoy_usd_label'],
+            'delivery_hoy_ves' => $todayTotals['delivery_hoy_ves'],
+            'delivery_hoy_ves_label' => $todayTotals['delivery_hoy_ves_label'],
+            'delivery_hoy_usd' => $todayTotals['delivery_hoy_usd'],
+            'delivery_hoy_usd_label' => $todayTotals['delivery_hoy_usd_label'],
+            'total_hoy_ves' => $todayTotals['total_hoy_ves'],
+            'total_hoy_ves_label' => $todayTotals['total_hoy_ves_label'],
+            'total_hoy_usd' => $todayTotals['total_hoy_usd'],
+            'total_hoy_usd_label' => $todayTotals['total_hoy_usd_label'],
+            'tasa_hoy_usd_ves' => $todayTotals['tasa_hoy_usd_ves'],
+            'tasa_hoy_usd_ves_label' => $todayTotals['tasa_hoy_usd_ves_label'],
+            'pedido_online' => $order,
         ];
     }
 
@@ -2603,6 +3169,214 @@ class TiendaOnlineCartService
                     'updated_at' => now(),
                 ]);
         }
+    }
+
+    /**
+     * @return array{id:int, rif:string, razon_social:string}
+     */
+    private function upsertCartCustomer(int $branchId, string $document, string $displayName): array
+    {
+        $customerName = trim($displayName);
+        if (!Schema::hasTable('clientes')) {
+            return [
+                'id' => 0,
+                'rif' => Str::limit($document, 40, ''),
+                'razon_social' => Str::limit($customerName, 150, ''),
+            ];
+        }
+
+        $normalizedDocument = $this->normalizeCustomerDocument($document);
+        $candidates = $this->buildCustomerDocumentCandidates($normalizedDocument);
+
+        $query = DB::table('clientes');
+        if ($candidates !== []) {
+            $query->whereIn('rif', $candidates);
+        } else {
+            $query->where('rif', '=', $normalizedDocument);
+        }
+
+        $customerRow = $query
+            ->orderByRaw('CASE WHEN rif = ? THEN 0 ELSE 1 END', [$normalizedDocument])
+            ->orderByDesc('id')
+            ->first(['id', 'rif', 'razon_social']);
+
+        if ($customerRow !== null) {
+            return [
+                'id' => (int) $customerRow->id,
+                'rif' => trim((string) ($customerRow->rif ?? $normalizedDocument)),
+                'razon_social' => trim((string) ($customerRow->razon_social ?? $customerName)),
+            ];
+        }
+
+        $payload = [
+            'rif' => Str::limit($normalizedDocument, 40, ''),
+            'razon_social' => Str::limit($customerName, 150, ''),
+            'updated_at' => now(),
+        ];
+        if (Schema::hasColumn('clientes', 'tipo')) {
+            $payload['tipo'] = 'final';
+        }
+        if (Schema::hasColumn('clientes', 'limite_credito')) {
+            $payload['limite_credito'] = number_format(0, 2, '.', '');
+        }
+        if (Schema::hasColumn('clientes', 'sucursal_id')) {
+            $payload['sucursal_id'] = $branchId > 0 ? $branchId : null;
+        }
+        if (Schema::hasColumn('clientes', 'activo')) {
+            $payload['activo'] = 1;
+        }
+        if (Schema::hasColumn('clientes', 'created_at')) {
+            $payload['created_at'] = now();
+        }
+
+        $customerId = (int) DB::table('clientes')->insertGetId($payload);
+
+        return [
+            'id' => $customerId,
+            'rif' => Str::limit($normalizedDocument, 40, ''),
+            'razon_social' => Str::limit($customerName, 150, ''),
+        ];
+    }
+
+    /**
+     * @return array{id:int|null, documento:string, nombre:string, telefono:string}
+     */
+    private function resolveCartCustomerSnapshot(object $cart): array
+    {
+        $fallbackDocument = $this->normalizeCustomerDocument((string) ($cart->cliente_documento ?? ''));
+        $fallbackName = trim((string) ($cart->cliente_nombre ?? ''));
+        $fallbackPhone = trim((string) ($cart->cliente_telefono ?? ''));
+        $customerId = $cart->cliente_id !== null ? (int) $cart->cliente_id : 0;
+        $customerSelect = ['id', 'rif', 'razon_social'];
+        if (Schema::hasTable('clientes') && Schema::hasColumn('clientes', 'telefono')) {
+            $customerSelect[] = 'telefono';
+        } else {
+            $customerSelect[] = DB::raw("'' as telefono");
+        }
+
+        if (Schema::hasTable('clientes')) {
+            if ($customerId > 0) {
+                $customer = DB::table('clientes')
+                    ->where('id', '=', $customerId)
+                    ->first($customerSelect);
+                if ($customer !== null) {
+                    return [
+                        'id' => (int) $customer->id,
+                        'documento' => trim((string) ($customer->rif ?? '')),
+                        'nombre' => trim((string) ($customer->razon_social ?? '')),
+                        'telefono' => trim((string) ($customer->telefono ?? $fallbackPhone)),
+                    ];
+                }
+            }
+
+            if ($fallbackDocument !== '') {
+                $candidates = $this->buildCustomerDocumentCandidates($fallbackDocument);
+                $query = DB::table('clientes');
+                if ($candidates !== []) {
+                    $query->whereIn('rif', $candidates);
+                } else {
+                    $query->where('rif', '=', $fallbackDocument);
+                }
+
+                $customer = $query
+                    ->orderByRaw('CASE WHEN rif = ? THEN 0 ELSE 1 END', [$fallbackDocument])
+                    ->orderByDesc('id')
+                    ->first($customerSelect);
+                if ($customer !== null) {
+                    return [
+                        'id' => (int) $customer->id,
+                        'documento' => trim((string) ($customer->rif ?? $fallbackDocument)),
+                        'nombre' => trim((string) ($customer->razon_social ?? $fallbackName)),
+                        'telefono' => trim((string) ($customer->telefono ?? $fallbackPhone)),
+                    ];
+                }
+            }
+        }
+
+        return [
+            'id' => $customerId > 0 ? $customerId : null,
+            'documento' => $fallbackDocument,
+            'nombre' => $fallbackName,
+            'telefono' => $fallbackPhone,
+        ];
+    }
+
+    private function normalizeCustomerDocument(string $document): string
+    {
+        $raw = Str::upper(trim($document));
+        if ($raw === '') {
+            return '';
+        }
+
+        if (preg_match('/^([JGEPV])\s*-\s*(\d+)\s*-\s*(\d)$/', $raw, $matches) === 1) {
+            return Str::limit(((string) $matches[1]) . '-' . ((string) $matches[2]) . '-' . ((string) $matches[3]), 40, '');
+        }
+
+        $compact = preg_replace('/[^A-Z0-9]/', '', $raw);
+        if (!is_string($compact) || $compact === '') {
+            return '';
+        }
+
+        if (preg_match('/^([JGEPV])(\d{2,})(\d)$/', $compact, $matches) === 1) {
+            $prefix = (string) $matches[1];
+            $body = (string) $matches[2];
+            $checkDigit = (string) $matches[3];
+            if (in_array($prefix, ['J', 'G', 'P'], true)) {
+                return Str::limit($prefix . '-' . $body . '-' . $checkDigit, 40, '');
+            }
+        }
+
+        if (preg_match('/^([VE])(\d{4,10})$/', $compact, $matches) === 1) {
+            return Str::limit(((string) $matches[1]) . '-' . ((string) $matches[2]), 40, '');
+        }
+
+        if (preg_match('/^\d{4,10}$/', $compact) === 1) {
+            return Str::limit('V-' . $compact, 40, '');
+        }
+
+        return Str::limit($raw, 40, '');
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function buildCustomerDocumentCandidates(string $document): array
+    {
+        $normalized = $this->normalizeCustomerDocument($document);
+        if ($normalized === '') {
+            return [];
+        }
+
+        $candidates = [$normalized];
+        if (preg_match('/^([VE])-(\d{4,10})$/', $normalized, $matches) === 1) {
+            $prefix = (string) $matches[1];
+            $digits = (string) $matches[2];
+            $candidates[] = $digits;
+            $candidates[] = $prefix . $digits;
+        }
+        if (preg_match('/^([JGEPV])-(\d{2,})-(\d)$/', $normalized, $matches) === 1) {
+            $candidates[] = ((string) $matches[1]) . ((string) $matches[2]) . ((string) $matches[3]);
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn ($value): string => Str::limit(Str::upper(trim((string) $value)), 40, ''),
+            $candidates
+        ), static fn (string $value): bool => $value !== '')));
+    }
+
+    private function normalizeLookupNeedle(string $value): string
+    {
+        $compact = preg_replace('/[^A-Z0-9]/', '', Str::upper(trim($value)));
+        if (!is_string($compact)) {
+            return '';
+        }
+
+        return $compact;
+    }
+
+    private function buildSqlCompactLookupExpression(string $column): string
+    {
+        return "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(UPPER(COALESCE({$column}, '')), '-', ''), '.', ''), ' ', ''), '/', ''), '_', '')";
     }
 
     private function displayTimezone(): string

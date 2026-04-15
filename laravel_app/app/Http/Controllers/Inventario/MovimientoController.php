@@ -4,6 +4,7 @@
 namespace App\Http\Controllers\Inventario;
 
 use App\Http\Controllers\Controller;
+use App\Support\InventoryNumberFormatter;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -89,10 +90,13 @@ class MovimientoController extends Controller
 
         $rows = collect($paginator->items())->map(function (object $row): array {
             $tipo = trim((string) $row->tipo);
-            $storedQuantity = round((float) $row->cantidad, 4);
-            $signedQuantity = round($this->signedQuantity($tipo, $storedQuantity), 4);
-            $costoUnitario = round((float) ($row->costo_unitario ?? 0), 4);
-            $total = round((float) ($row->total ?? 0), 4);
+            $unit = $row->producto_unidad !== null && trim((string) $row->producto_unidad) !== ''
+                ? trim((string) $row->producto_unidad)
+                : null;
+            $storedQuantity = InventoryNumberFormatter::roundQuantity((float) $row->cantidad, $unit);
+            $signedQuantity = InventoryNumberFormatter::roundQuantity($this->signedQuantity($tipo, $storedQuantity, $unit), $unit);
+            $costoUnitario = InventoryNumberFormatter::roundMoney((float) ($row->costo_unitario ?? 0));
+            $total = InventoryNumberFormatter::roundMoney((float) ($row->total ?? 0));
             $moneda = strtoupper(trim((string) ($row->producto_moneda ?? 'VES')));
             if ($moneda === '' || $moneda === 'VEF') {
                 $moneda = 'VES';
@@ -136,14 +140,14 @@ class MovimientoController extends Controller
                 'referencia_documento' => $row->referencia_documento !== null && trim((string) $row->referencia_documento) !== ''
                     ? trim((string) $row->referencia_documento)
                     : null,
-                'cantidad' => number_format($storedQuantity, 4, '.', ''),
-                'cantidad_signed' => number_format($signedQuantity, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($storedQuantity, $unit),
+                'cantidad_signed' => InventoryNumberFormatter::formatQuantity($signedQuantity, $unit),
                 'cantidad_label' => ($signedQuantity > 0 ? '+' : ($signedQuantity < 0 ? '-' : ''))
-                    . number_format(abs($signedQuantity), 4, ',', '.'),
-                'costo_unitario' => number_format($costoUnitario, 4, '.', ''),
-                'costo_unitario_label' => number_format($costoUnitario, 4, ',', '.'),
-                'total' => number_format($total, 4, '.', ''),
-                'total_label' => number_format($total, 4, ',', '.'),
+                    . InventoryNumberFormatter::labelQuantity(abs($signedQuantity), $unit),
+                'costo_unitario' => InventoryNumberFormatter::formatMoney($costoUnitario),
+                'costo_unitario_label' => InventoryNumberFormatter::labelMoney($costoUnitario),
+                'total' => InventoryNumberFormatter::formatMoney($total),
+                'total_label' => InventoryNumberFormatter::labelMoney($total),
                 'moneda' => $moneda,
                 'almacen_codigo' => trim((string) $row->almacen_codigo),
                 'almacen_nombre' => trim((string) $row->almacen_nombre),
@@ -152,9 +156,7 @@ class MovimientoController extends Controller
                 'sucursal_nombre' => trim((string) $row->sucursal_nombre),
                 'producto_sku' => trim((string) $row->producto_sku),
                 'producto_nombre' => trim((string) $row->producto_nombre),
-                'producto_unidad' => $row->producto_unidad !== null && trim((string) $row->producto_unidad) !== ''
-                    ? trim((string) $row->producto_unidad)
-                    : null,
+                'producto_unidad' => $unit,
                 'producto_activo' => (bool) $row->producto_activo,
                 'categoria_nombre' => $row->categoria_nombre !== null && trim((string) $row->categoria_nombre) !== ''
                     ? trim((string) $row->categoria_nombre)
@@ -178,7 +180,33 @@ class MovimientoController extends Controller
             'filters' => [
                 'q' => $search,
             ],
+            'summary' => $this->movementSummary(),
         ]);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function movementSummary(): array
+    {
+        $counts = DB::table('inventario_movimientos')
+            ->select('tipo')
+            ->selectRaw('COUNT(*) as total')
+            ->groupBy('tipo')
+            ->pluck('total', 'tipo');
+
+        $entradas = (int) ($counts['entrada'] ?? 0);
+        $salidas = (int) ($counts['salida'] ?? 0);
+        $ajustes = (int) ($counts['ajuste'] ?? 0);
+        $transferencias = (int) ($counts['transferencia'] ?? 0);
+
+        return [
+            'total_movimientos' => $entradas + $salidas + $ajustes + $transferencias,
+            'entradas' => $entradas,
+            'salidas' => $salidas,
+            'ajustes' => $ajustes,
+            'transferencias' => $transferencias,
+        ];
     }
 
     public function options(): JsonResponse
@@ -266,8 +294,8 @@ class MovimientoController extends Controller
                     'moneda' => $currency,
                     'codigo_barras' => $barcode,
                     'codigo_qr' => $qr,
-                    'costo_base' => number_format((float) ($row->costo_base ?? 0), 4, '.', ''),
-                    'costo_base_label' => number_format((float) ($row->costo_base ?? 0), 4, ',', '.'),
+                    'costo_base' => InventoryNumberFormatter::formatMoney((float) ($row->costo_base ?? 0)),
+                    'costo_base_label' => InventoryNumberFormatter::labelMoney((float) ($row->costo_base ?? 0)),
                     'tipo_producto' => trim((string) $row->tipo_producto),
                     'modo_composicion' => trim((string) $row->modo_composicion),
                     'activo' => (bool) $row->activo,
@@ -303,11 +331,12 @@ class MovimientoController extends Controller
                 $payload['tipo'],
                 $payload['cantidad'],
                 $payload['costo_unitario'],
-                false
+                false,
+                $payload['producto_unidad']
             );
 
             $payload['costo_unitario'] = (float) $stockMutation['resolved_cost_unitario'];
-            $payload['total'] = round(abs((float) $stockMutation['signed_qty']) * $payload['costo_unitario'], 4);
+            $payload['total'] = InventoryNumberFormatter::roundMoney(abs((float) $stockMutation['signed_qty']) * $payload['costo_unitario']);
             $stockBefore = $stockMutation['stock_before'];
             $stockAfter = $stockMutation['stock_after'];
 
@@ -317,9 +346,9 @@ class MovimientoController extends Controller
                 'tipo' => $payload['tipo'],
                 'motivo' => $payload['motivo'],
                 'referencia_documento' => $payload['referencia_documento'],
-                'cantidad' => number_format($payload['cantidad'], 4, '.', ''),
-                'costo_unitario' => number_format($payload['costo_unitario'], 4, '.', ''),
-                'total' => number_format($payload['total'], 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($payload['cantidad'], $payload['producto_unidad']),
+                'costo_unitario' => InventoryNumberFormatter::formatMoney($payload['costo_unitario']),
+                'total' => InventoryNumberFormatter::formatMoney($payload['total']),
                 'usuario_id' => $payload['usuario_id'],
                 'created_at' => $payload['fecha_movimiento'],
             ]);
@@ -425,11 +454,12 @@ class MovimientoController extends Controller
                 $payload['tipo'],
                 $payload['cantidad'],
                 $payload['costo_unitario'],
-                false
+                false,
+                $payload['producto_unidad']
             );
 
             $payload['costo_unitario'] = (float) $applyMutation['resolved_cost_unitario'];
-            $payload['total'] = round(abs((float) $applyMutation['signed_qty']) * $payload['costo_unitario'], 4);
+            $payload['total'] = InventoryNumberFormatter::roundMoney(abs((float) $applyMutation['signed_qty']) * $payload['costo_unitario']);
 
             DB::table('inventario_movimientos')
                 ->where('id', '=', $movimiento)
@@ -439,9 +469,9 @@ class MovimientoController extends Controller
                     'tipo' => $payload['tipo'],
                     'motivo' => $payload['motivo'],
                     'referencia_documento' => $payload['referencia_documento'],
-                    'cantidad' => number_format($payload['cantidad'], 4, '.', ''),
-                    'costo_unitario' => number_format($payload['costo_unitario'], 4, '.', ''),
-                    'total' => number_format($payload['total'], 4, '.', ''),
+                    'cantidad' => InventoryNumberFormatter::formatQuantity($payload['cantidad'], $payload['producto_unidad']),
+                    'costo_unitario' => InventoryNumberFormatter::formatMoney($payload['costo_unitario']),
+                    'total' => InventoryNumberFormatter::formatMoney($payload['total']),
                     'usuario_id' => $payload['usuario_id'],
                     'created_at' => $payload['fecha_movimiento'],
                 ]);
@@ -497,6 +527,13 @@ class MovimientoController extends Controller
 
     public function destroy(Request $request, int $movimiento): JsonResponse
     {
+        if (trim((string) $request->input('confirmation', '')) !== 'CONFIRMAR') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Para eliminar este movimiento debes escribir CONFIRMAR en mayuscula.',
+            ], 422);
+        }
+
         $before = $this->snapshotMovement($movimiento);
         if ($before === null) {
             return response()->json([
@@ -623,10 +660,17 @@ class MovimientoController extends Controller
         ]);
 
         $tipo = trim((string) $payload['tipo']);
-        $cantidad = round((float) $payload['cantidad'], 4);
+        $unit = $this->resolveProductUnit((int) $payload['producto_id']);
+        InventoryNumberFormatter::ensureQuantityMatchesUnit(
+            $payload['cantidad'] ?? null,
+            $unit,
+            'cantidad',
+            'La cantidad debe ser entera para la unidad seleccionada.'
+        );
+        $cantidad = InventoryNumberFormatter::roundQuantity((float) $payload['cantidad'], $unit);
 
         if ($tipo === 'ajuste') {
-            if (abs($cantidad) < 0.0001) {
+            if ((float) $cantidad === 0.0) {
                 throw ValidationException::withMessages([
                     'cantidad' => 'En movimientos de ajuste, la cantidad no puede ser cero.',
                 ]);
@@ -642,7 +686,7 @@ class MovimientoController extends Controller
 
         $cost = null;
         if (array_key_exists('costo_unitario', $payload) && trim((string) $payload['costo_unitario']) !== '') {
-            $cost = round((float) $payload['costo_unitario'], 4);
+            $cost = InventoryNumberFormatter::roundMoney((float) $payload['costo_unitario']);
         }
 
         $movementDate = $this->parseMovementDate(isset($payload['fecha_movimiento']) ? (string) $payload['fecha_movimiento'] : null);
@@ -658,6 +702,7 @@ class MovimientoController extends Controller
                 ? trim((string) $payload['referencia_documento'])
                 : null,
             'cantidad' => $cantidad,
+            'producto_unidad' => $unit,
             'costo_unitario' => $cost,
             'fecha_movimiento' => $movementDate ?? now()->format('Y-m-d H:i:s'),
             'usuario_id' => $request->user() ? (int) $request->user()->id : null,
@@ -681,9 +726,9 @@ class MovimientoController extends Controller
         ]);
     }
 
-    private function signedQuantity(string $type, float $quantity): float
+    private function signedQuantity(string $type, float $quantity, ?string $unit = null): float
     {
-        $safeQuantity = round($quantity, 4);
+        $safeQuantity = InventoryNumberFormatter::roundQuantity($quantity, $unit);
 
         return match ($type) {
             'entrada' => abs($safeQuantity),
@@ -703,33 +748,35 @@ class MovimientoController extends Controller
         string $type,
         float $quantity,
         ?float $costoUnitario,
-        bool $reverse
+        bool $reverse,
+        ?string $unit = null
     ): array {
+        $unit = $unit !== null && trim($unit) !== '' ? trim($unit) : $this->resolveProductUnit($productoId);
         $stockRow = $this->lockOrCreateStockRow($almacenId, $productoId);
 
-        $oldQuantity = round((float) $stockRow->cantidad, 4);
-        $oldCost = round((float) ($stockRow->costo_promedio ?? 0), 4);
+        $oldQuantity = InventoryNumberFormatter::roundQuantity((float) $stockRow->cantidad, $unit);
+        $oldCost = InventoryNumberFormatter::roundMoney((float) ($stockRow->costo_promedio ?? 0));
 
-        $signedQuantity = round($this->signedQuantity($type, $quantity), 4);
+        $signedQuantity = InventoryNumberFormatter::roundQuantity($this->signedQuantity($type, $quantity, $unit), $unit);
         if ($reverse) {
-            $signedQuantity = round($signedQuantity * -1, 4);
+            $signedQuantity = InventoryNumberFormatter::roundQuantity($signedQuantity * -1, $unit);
         }
 
-        if (abs($signedQuantity) < 0.0001) {
+        if ((float) $signedQuantity === 0.0) {
             throw new RuntimeException('El movimiento no genera variacion de stock.');
         }
 
         $resolvedCost = $this->resolveUnitCost($productoId, $oldCost, $costoUnitario);
 
-        $newQuantity = round($oldQuantity + $signedQuantity, 4);
-        if ($newQuantity < -0.0001) {
+        $newQuantity = InventoryNumberFormatter::roundQuantity($oldQuantity + $signedQuantity, $unit);
+        if ($newQuantity < 0) {
             if ($reverse) {
                 throw new RuntimeException('No hay stock suficiente para revertir el movimiento seleccionado.');
             }
 
             throw new RuntimeException('El movimiento deja el stock en negativo. Ajusta la cantidad o valida existencias.');
         }
-        if (abs($newQuantity) < 0.0001) {
+        if ((float) $newQuantity === 0.0) {
             $newQuantity = 0.0;
         }
 
@@ -742,31 +789,31 @@ class MovimientoController extends Controller
                 $newCost = (($oldQuantity * $oldCost) + ($signedQuantity * $incoming)) / $newQuantity;
             }
         }
-        $newCost = round(max(0, $newCost), 4);
+        $newCost = InventoryNumberFormatter::roundMoney(max(0, $newCost));
 
         DB::table('stock')
             ->where('almacen_id', '=', $almacenId)
             ->where('producto_id', '=', $productoId)
             ->update([
-                'cantidad' => number_format($newQuantity, 4, '.', ''),
-                'costo_promedio' => number_format($newCost, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($newQuantity, $unit),
+                'costo_promedio' => InventoryNumberFormatter::formatMoney($newCost),
                 'actualizado_en' => now(),
             ]);
 
         return [
-            'signed_qty' => number_format($signedQuantity, 4, '.', ''),
-            'resolved_cost_unitario' => number_format($resolvedCost, 4, '.', ''),
+            'signed_qty' => InventoryNumberFormatter::formatQuantity($signedQuantity, $unit),
+            'resolved_cost_unitario' => InventoryNumberFormatter::formatMoney($resolvedCost),
             'stock_before' => [
                 'almacen_id' => $almacenId,
                 'producto_id' => $productoId,
-                'cantidad' => number_format($oldQuantity, 4, '.', ''),
-                'costo_promedio' => number_format($oldCost, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($oldQuantity, $unit),
+                'costo_promedio' => InventoryNumberFormatter::formatMoney($oldCost),
             ],
             'stock_after' => [
                 'almacen_id' => $almacenId,
                 'producto_id' => $productoId,
-                'cantidad' => number_format($newQuantity, 4, '.', ''),
-                'costo_promedio' => number_format($newCost, 4, '.', ''),
+                'cantidad' => InventoryNumberFormatter::formatQuantity($newQuantity, $unit),
+                'costo_promedio' => InventoryNumberFormatter::formatMoney($newCost),
             ],
         ];
     }
@@ -786,8 +833,8 @@ class MovimientoController extends Controller
         DB::table('stock')->insert([
             'almacen_id' => $almacenId,
             'producto_id' => $productoId,
-            'cantidad' => '0.0000',
-            'costo_promedio' => '0.0000',
+            'cantidad' => '0',
+            'costo_promedio' => '0.00',
             'actualizado_en' => now(),
         ]);
 
@@ -806,18 +853,18 @@ class MovimientoController extends Controller
 
     private function resolveUnitCost(int $productoId, float $stockCost, ?float $inputCost): float
     {
-        $provided = $inputCost !== null ? round((float) $inputCost, 4) : 0.0;
+        $provided = $inputCost !== null ? InventoryNumberFormatter::roundMoney((float) $inputCost) : 0.0;
         if ($provided > 0) {
             return $provided;
         }
 
         if ($stockCost > 0) {
-            return round($stockCost, 4);
+            return InventoryNumberFormatter::roundMoney($stockCost);
         }
 
         $productCost = DB::table('productos')->where('id', '=', $productoId)->value('costo_base');
         if ($productCost !== null && (float) $productCost > 0) {
-            return round((float) $productCost, 4);
+            return InventoryNumberFormatter::roundMoney((float) $productCost);
         }
 
         return 0.0;
@@ -873,6 +920,7 @@ class MovimientoController extends Controller
                 'p.sku as producto_sku',
                 'p.nombre as producto_nombre',
                 'p.moneda as producto_moneda',
+                'p.unidad as producto_unidad',
                 'u.username as usuario_username',
             ]);
 
@@ -892,13 +940,24 @@ class MovimientoController extends Controller
             'producto' => trim((string) $row->producto_sku) . ' | ' . trim((string) $row->producto_nombre),
             'motivo' => $row->motivo !== null ? trim((string) $row->motivo) : null,
             'referencia_documento' => $row->referencia_documento !== null ? trim((string) $row->referencia_documento) : null,
-            'cantidad' => number_format((float) $row->cantidad, 4, '.', ''),
-            'costo_unitario' => number_format((float) ($row->costo_unitario ?? 0), 4, '.', ''),
-            'total' => number_format((float) ($row->total ?? 0), 4, '.', ''),
+            'cantidad' => InventoryNumberFormatter::formatQuantity((float) $row->cantidad, $row->producto_unidad ?? null),
+            'costo_unitario' => InventoryNumberFormatter::formatMoney((float) ($row->costo_unitario ?? 0)),
+            'total' => InventoryNumberFormatter::formatMoney((float) ($row->total ?? 0)),
             'moneda' => $currency,
             'usuario' => $row->usuario_username !== null ? trim((string) $row->usuario_username) : null,
             'created_at' => $row->created_at ? date('Y-m-d H:i:s', strtotime((string) $row->created_at)) : null,
         ];
+    }
+
+    private function resolveProductUnit(int $productId): ?string
+    {
+        if ($productId <= 0) {
+            return null;
+        }
+
+        $unit = DB::table('productos')->where('id', '=', $productId)->value('unidad');
+
+        return $unit !== null ? trim((string) $unit) : null;
     }
 
     /**

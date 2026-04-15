@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Inventario;
 
 use App\Http\Controllers\Controller;
+use App\Support\InventoryNumberFormatter;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -87,10 +88,13 @@ class StockController extends Controller
             });
 
         $rows = $items->map(function (object $row) use ($currencyRates): array {
-            $cantidad = round((float) $row->cantidad, 4);
-            $costoPromedio = round((float) ($row->costo_promedio ?? 0), 4);
-            $valorTotal = round($cantidad * $costoPromedio, 4);
-            $stockMin = $row->producto_stock_min !== null ? round((float) $row->producto_stock_min, 4) : 0.0;
+            $unit = $row->producto_unidad !== null ? trim((string) $row->producto_unidad) : null;
+            $cantidad = InventoryNumberFormatter::roundQuantity((float) $row->cantidad, $unit);
+            $costoPromedio = InventoryNumberFormatter::roundMoney((float) ($row->costo_promedio ?? 0));
+            $valorTotal = InventoryNumberFormatter::roundMoney($cantidad * $costoPromedio);
+            $stockMin = $row->producto_stock_min !== null
+                ? InventoryNumberFormatter::roundQuantity((float) $row->producto_stock_min, $unit)
+                : 0.0;
             $moneda = strtoupper(trim((string) ($row->producto_moneda ?? 'VES')));
             if ($moneda === '' || $moneda === 'VEF') {
                 $moneda = 'VES';
@@ -104,8 +108,8 @@ class StockController extends Controller
                 $costoPromedioVes = $costoPromedio;
                 $valorTotalVes = $valorTotal;
             } elseif ($tasaVes !== null && (float) $tasaVes > 0) {
-                $costoPromedioVes = round($costoPromedio * (float) $tasaVes, 4);
-                $valorTotalVes = round($valorTotal * (float) $tasaVes, 4);
+                $costoPromedioVes = InventoryNumberFormatter::roundMoney($costoPromedio * (float) $tasaVes);
+                $valorTotalVes = InventoryNumberFormatter::roundMoney($valorTotal * (float) $tasaVes);
             }
 
             $estado = 'Disponible';
@@ -128,24 +132,24 @@ class StockController extends Controller
                 'sucursal_nombre' => trim((string) $row->sucursal_nombre),
                 'producto_sku' => trim((string) $row->producto_sku),
                 'producto_nombre' => trim((string) $row->producto_nombre),
-                'producto_unidad' => $row->producto_unidad !== null ? trim((string) $row->producto_unidad) : null,
+                'producto_unidad' => $unit,
                 'producto_activo' => (bool) $row->producto_activo,
                 'categoria_nombre' => $row->categoria_nombre !== null ? trim((string) $row->categoria_nombre) : null,
                 'moneda' => $moneda,
-                'cantidad' => number_format($cantidad, 4, '.', ''),
-                'cantidad_label' => number_format($cantidad, 4, ',', '.'),
-                'costo_promedio' => number_format($costoPromedio, 4, '.', ''),
-                'costo_promedio_label' => number_format($costoPromedio, 4, ',', '.'),
-                'costo_promedio_ves' => $costoPromedioVes !== null ? number_format($costoPromedioVes, 4, '.', '') : null,
-                'costo_promedio_ves_label' => $costoPromedioVes !== null ? number_format($costoPromedioVes, 4, ',', '.') : 'N/D',
-                'valor_total' => number_format($valorTotal, 4, '.', ''),
-                'valor_total_label' => number_format($valorTotal, 4, ',', '.'),
-                'valor_total_ves' => $valorTotalVes !== null ? number_format($valorTotalVes, 4, '.', '') : null,
-                'valor_total_ves_label' => $valorTotalVes !== null ? number_format($valorTotalVes, 4, ',', '.') : 'N/D',
+                'cantidad' => InventoryNumberFormatter::formatQuantity($cantidad, $unit),
+                'cantidad_label' => InventoryNumberFormatter::labelQuantity($cantidad, $unit),
+                'costo_promedio' => InventoryNumberFormatter::formatMoney($costoPromedio),
+                'costo_promedio_label' => InventoryNumberFormatter::labelMoney($costoPromedio),
+                'costo_promedio_ves' => $costoPromedioVes !== null ? InventoryNumberFormatter::formatMoney($costoPromedioVes) : null,
+                'costo_promedio_ves_label' => $costoPromedioVes !== null ? InventoryNumberFormatter::labelMoney($costoPromedioVes) : 'N/D',
+                'valor_total' => InventoryNumberFormatter::formatMoney($valorTotal),
+                'valor_total_label' => InventoryNumberFormatter::labelMoney($valorTotal),
+                'valor_total_ves' => $valorTotalVes !== null ? InventoryNumberFormatter::formatMoney($valorTotalVes) : null,
+                'valor_total_ves_label' => $valorTotalVes !== null ? InventoryNumberFormatter::labelMoney($valorTotalVes) : 'N/D',
                 'tasa_ves' => $tasaVes !== null ? number_format((float) $tasaVes, 2, '.', '') : null,
                 'tasa_ves_label' => $tasaVes !== null ? number_format((float) $tasaVes, 2, ',', '.') : null,
-                'stock_min' => number_format($stockMin, 4, '.', ''),
-                'stock_min_label' => number_format($stockMin, 4, ',', '.'),
+                'stock_min' => InventoryNumberFormatter::formatQuantity($stockMin, $unit),
+                'stock_min_label' => InventoryNumberFormatter::labelQuantity($stockMin, $unit),
                 'estado' => $estado,
                 'estado_tipo' => $estadoTipo,
                 'actualizado_el' => $row->actualizado_en ? date('d/m/Y H:i', strtotime((string) $row->actualizado_en)) : null,
@@ -163,7 +167,65 @@ class StockController extends Controller
             'filters' => [
                 'q' => $search,
             ],
+            'summary' => $this->stockSummary(),
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function stockSummary(): array
+    {
+        $rows = DB::table('stock as s')
+            ->join('productos as p', 'p.id', '=', 's.producto_id')
+            ->where('p.tipo_producto', '=', 'simple')
+            ->get([
+                's.cantidad',
+                's.costo_promedio',
+                'p.moneda as producto_moneda',
+                'p.stock_min as producto_stock_min',
+                'p.unidad as producto_unidad',
+            ]);
+
+        $totalCantidad = 0.0;
+        $valorTotalVes = 0.0;
+        $bajoMinimo = 0;
+        $rates = [];
+
+        foreach ($rows as $row) {
+            $cantidad = InventoryNumberFormatter::roundQuantity((float) $row->cantidad, $row->producto_unidad ?? null);
+            $costoPromedio = InventoryNumberFormatter::roundMoney((float) ($row->costo_promedio ?? 0));
+            $stockMin = $row->producto_stock_min !== null
+                ? InventoryNumberFormatter::roundQuantity((float) $row->producto_stock_min, $row->producto_unidad ?? null)
+                : 0.0;
+            $moneda = strtoupper(trim((string) ($row->producto_moneda ?? 'VES')));
+            if ($moneda === '' || $moneda === 'VEF') {
+                $moneda = 'VES';
+            }
+
+            if (! array_key_exists($moneda, $rates)) {
+                $rates[$moneda] = $this->resolveRateToVes($moneda);
+            }
+
+            $totalCantidad += $cantidad;
+            if ($cantidad <= 0 || ($stockMin > 0 && $cantidad < $stockMin)) {
+                $bajoMinimo += 1;
+            }
+
+            $rate = $rates[$moneda];
+            if ($rate !== null && (float) $rate > 0) {
+                $valorTotalVes += $cantidad * $costoPromedio * (float) $rate;
+            }
+        }
+
+        return [
+            'total_registros' => $rows->count(),
+            'stock_total' => round($totalCantidad, InventoryNumberFormatter::QUANTITY_DECIMALS),
+            'stock_total_label' => InventoryNumberFormatter::labelGenericQuantity($totalCantidad),
+            'valor_total_ves' => InventoryNumberFormatter::roundMoney($valorTotalVes),
+            'valor_total_ves_label' => InventoryNumberFormatter::labelMoney($valorTotalVes),
+            'bajo_minimo' => $bajoMinimo,
+        ];
     }
 
     public function options(): JsonResponse
@@ -248,8 +310,8 @@ class StockController extends Controller
                         : strtoupper(trim((string) ($row->moneda ?? 'VES'))),
                     'codigo_barras' => $barcode,
                     'codigo_qr' => $qr,
-                    'costo_base' => number_format((float) ($row->costo_base ?? 0), 4, '.', ''),
-                    'costo_base_label' => number_format((float) ($row->costo_base ?? 0), 4, ',', '.'),
+                    'costo_base' => InventoryNumberFormatter::formatMoney((float) ($row->costo_base ?? 0)),
+                    'costo_base_label' => InventoryNumberFormatter::labelMoney((float) ($row->costo_base ?? 0)),
                     'tipo_producto' => trim((string) $row->tipo_producto),
                     'modo_composicion' => trim((string) $row->modo_composicion),
                     'activo' => (bool) $row->activo,
@@ -323,7 +385,7 @@ class StockController extends Controller
             ], 404);
         }
 
-        $payload = $this->validateUpdatePayload($request);
+        $payload = $this->validateUpdatePayload($request, $producto);
         $before = $this->snapshotStock($almacen, $producto);
 
         try {
@@ -361,6 +423,13 @@ class StockController extends Controller
 
     public function destroy(Request $request, int $almacen, int $producto): JsonResponse
     {
+        if (trim((string) $request->input('confirmation', '')) !== 'CONFIRMAR') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Para eliminar este stock debes escribir CONFIRMAR en mayuscula.',
+            ], 422);
+        }
+
         $before = $this->snapshotStock($almacen, $producto);
         if ($before === null) {
             return response()->json([
@@ -429,20 +498,28 @@ class StockController extends Controller
             'costo_promedio.min' => 'El costo promedio no puede ser negativo.',
         ]);
 
+        $unit = $this->resolveProductUnit((int) $payload['producto_id']);
+        InventoryNumberFormatter::ensureQuantityMatchesUnit(
+            $payload['cantidad'] ?? null,
+            $unit,
+            'cantidad',
+            'La cantidad debe ser entera para la unidad seleccionada.'
+        );
+
         return [
             'almacen_id' => (int) $payload['almacen_id'],
             'producto_id' => (int) $payload['producto_id'],
-            'cantidad' => round((float) $payload['cantidad'], 4),
+            'cantidad' => InventoryNumberFormatter::roundQuantity((float) $payload['cantidad'], $unit),
             'costo_promedio' => isset($payload['costo_promedio']) && trim((string) $payload['costo_promedio']) !== ''
-                ? round((float) $payload['costo_promedio'], 4)
-                : 0.0000,
+                ? InventoryNumberFormatter::roundMoney((float) $payload['costo_promedio'])
+                : 0.00,
         ];
     }
 
     /**
      * @return array<string, float>
      */
-    private function validateUpdatePayload(Request $request): array
+    private function validateUpdatePayload(Request $request, int $productId): array
     {
         $payload = $request->validate([
             'cantidad' => ['required', 'numeric', 'min:0'],
@@ -455,11 +532,19 @@ class StockController extends Controller
             'costo_promedio.min' => 'El costo promedio no puede ser negativo.',
         ]);
 
+        $unit = $this->resolveProductUnit($productId);
+        InventoryNumberFormatter::ensureQuantityMatchesUnit(
+            $payload['cantidad'] ?? null,
+            $unit,
+            'cantidad',
+            'La cantidad debe ser entera para la unidad seleccionada.'
+        );
+
         return [
-            'cantidad' => round((float) $payload['cantidad'], 4),
+            'cantidad' => InventoryNumberFormatter::roundQuantity((float) $payload['cantidad'], $unit),
             'costo_promedio' => isset($payload['costo_promedio']) && trim((string) $payload['costo_promedio']) !== ''
-                ? round((float) $payload['costo_promedio'], 4)
-                : 0.0000,
+                ? InventoryNumberFormatter::roundMoney((float) $payload['costo_promedio'])
+                : 0.00,
         ];
     }
 
@@ -549,6 +634,7 @@ class StockController extends Controller
                 'a.nombre as almacen_nombre',
                 'p.sku as producto_sku',
                 'p.nombre as producto_nombre',
+                'p.unidad as producto_unidad',
             ]);
 
         if ($row === null) {
@@ -560,9 +646,20 @@ class StockController extends Controller
             'almacen' => trim((string) $row->almacen_codigo) . ' | ' . trim((string) $row->almacen_nombre),
             'producto_id' => (int) $row->producto_id,
             'producto' => trim((string) $row->producto_sku) . ' | ' . trim((string) $row->producto_nombre),
-            'cantidad' => number_format((float) $row->cantidad, 4, '.', ''),
-            'costo_promedio' => number_format((float) ($row->costo_promedio ?? 0), 4, '.', ''),
+            'cantidad' => InventoryNumberFormatter::formatQuantity((float) $row->cantidad, $row->producto_unidad ?? null),
+            'costo_promedio' => InventoryNumberFormatter::formatMoney((float) ($row->costo_promedio ?? 0)),
         ];
+    }
+
+    private function resolveProductUnit(int $productId): ?string
+    {
+        if ($productId <= 0) {
+            return null;
+        }
+
+        $unit = DB::table('productos')->where('id', '=', $productId)->value('unidad');
+
+        return $unit !== null ? trim((string) $unit) : null;
     }
 
     /**

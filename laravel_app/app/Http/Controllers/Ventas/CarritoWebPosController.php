@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\Ventas;
 
 use App\Http\Controllers\Controller;
+use App\Support\AdminCredentialResolver;
+use App\Support\PosAdminApprovalService;
 use App\Support\PosEquipoRegistry;
 use App\Support\TiendaOnlineCartService;
+use App\Support\TiendaOnlineOrderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -21,7 +23,10 @@ class CarritoWebPosController extends Controller
 
     public function __construct(
         private readonly PosEquipoRegistry $equipoRegistry,
-        private readonly TiendaOnlineCartService $cartService
+        private readonly AdminCredentialResolver $adminCredentialResolver,
+        private readonly PosAdminApprovalService $posAdminApprovals,
+        private readonly TiendaOnlineCartService $cartService,
+        private readonly TiendaOnlineOrderService $orderService
     ) {
     }
 
@@ -169,30 +174,118 @@ class CarritoWebPosController extends Controller
 
         $roleNames = $this->resolveRoleNames((int) ($request->user()?->id ?? 0));
         $isCurrentUserAdmin = $this->hasAdminRole($roleNames);
-        $adminPassword = trim((string) $request->input('admin_password', ''));
+        $validated = $request->validate([
+            'admin_password' => ['nullable', 'string', 'min:6', 'max:120'],
+            'approval_request_id' => ['nullable', 'integer', 'min:1'],
+        ], [
+            'admin_password.min' => 'La clave de administrador ingresada no es valida.',
+        ]);
+        $adminPassword = trim((string) ($validated['admin_password'] ?? ''));
+        $approvalRequestId = isset($validated['approval_request_id']) ? (int) $validated['approval_request_id'] : 0;
+        $authorizationSource = 'direct';
 
         if (!$isCurrentUserAdmin) {
-            $validated = $request->validate([
-                'admin_password' => ['required', 'string', 'min:6', 'max:120'],
-            ], [
-                'admin_password.required' => 'Debes ingresar la clave de administrador para eliminar el carrito.',
-                'admin_password.min' => 'La clave de administrador ingresada no es valida.',
-            ]);
-            $adminPassword = trim((string) ($validated['admin_password'] ?? ''));
-            $adminUser = $this->resolveAdminUserByPassword($adminPassword);
-            if ($adminUser === null) {
+            if ($adminPassword === '' && $approvalRequestId <= 0) {
                 return response()->json([
                     'ok' => false,
-                    'message' => 'La clave de administrador no es valida.',
+                    'message' => 'Debes ingresar la clave de administrador o usar una aprobacion remota valida.',
                 ], 422);
+            }
+
+            if ($adminPassword !== '') {
+                $adminUser = $this->adminCredentialResolver->resolveAdminUserByPassword($adminPassword);
+                if (!isset($adminUser['id']) || (int) $adminUser['id'] <= 0) {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'La clave de administrador no es valida.',
+                    ], 422);
+                }
+            } else {
+                $approvedRequest = $this->posAdminApprovals->validateApprovedRequest(
+                    $approvalRequestId,
+                    PosAdminApprovalService::ACTION_DRAFT_DELETE,
+                    (int) ($request->user()?->id ?? 0),
+                    $this->resolveCurrentEquipoId($request),
+                    [
+                        'sale_id' => $carrito,
+                        'target_type' => 'web_cart',
+                    ],
+                    'draft_delete:web_cart:' . $carrito
+                );
+
+                if ($approvedRequest === null) {
+                    return response()->json([
+                        'ok' => false,
+                        'message' => 'La aprobacion remota ya no esta disponible para eliminar este carrito web.',
+                    ], 422);
+                }
+
+                $authorizationSource = 'approval_request';
             }
         }
 
-        $result = $this->cartService->deleteCartFromPos($carrito, $branchId);
+        $result = $this->cartService->deleteCartFromPos($carrito, $branchId, true);
+
+        if (($result['ok'] ?? false) && $authorizationSource === 'approval_request' && $approvalRequestId > 0) {
+            $this->posAdminApprovals->consumeApprovedRequest($approvalRequestId);
+        }
 
         return response()->json([
             'ok' => (bool) ($result['ok'] ?? false),
             'message' => $result['message'] ?? 'No se pudo eliminar el carrito web.',
+            'data' => $result['data'] ?? null,
+        ], (int) ($result['status'] ?? 422));
+    }
+
+    public function deliveryOptions(Request $request, int $carrito): JsonResponse
+    {
+        if (($guard = $this->guardPosAccess($request)) !== null) {
+            return $guard;
+        }
+        $branchId = $this->resolveCurrentBranchId($request);
+        if ($branchId === null || $branchId <= 0) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No se pudo resolver la sucursal actual.',
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'data' => [
+                'profiles' => $this->orderService->listAssignableProfiles($branchId),
+                'order' => $this->orderService->buildOrderPayloadByCartId($carrito),
+            ],
+        ]);
+    }
+
+    public function assignDelivery(Request $request, int $carrito): JsonResponse
+    {
+        if (($guard = $this->guardPosAccess($request)) !== null) {
+            return $guard;
+        }
+        $branchId = $this->resolveCurrentBranchId($request);
+        if ($branchId === null || $branchId <= 0) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'No se pudo resolver la sucursal actual.',
+            ], 422);
+        }
+
+        $payload = $request->validate([
+            'delivery_perfil_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $result = $this->orderService->assignOrderToProfile(
+            $carrito,
+            $branchId,
+            isset($payload['delivery_perfil_id']) ? (int) $payload['delivery_perfil_id'] : null,
+            (int) ($request->user()?->id ?? 0)
+        );
+
+        return response()->json([
+            'ok' => (bool) ($result['ok'] ?? false),
+            'message' => $result['message'] ?? '',
             'data' => $result['data'] ?? null,
         ], (int) ($result['status'] ?? 422));
     }
@@ -274,91 +367,6 @@ class CarritoWebPosController extends Controller
         }
 
         return false;
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function resolveAdminUserByPassword(string $plainPassword): ?array
-    {
-        $password = trim($plainPassword);
-        if ($password === '' || !Schema::hasTable('users') || !Schema::hasTable('user_roles') || !Schema::hasTable('roles')) {
-            return null;
-        }
-        if (!Schema::hasColumn('user_roles', 'user_id')) {
-            return null;
-        }
-
-        $roleColumn = null;
-        if (Schema::hasColumn('user_roles', 'role_id')) {
-            $roleColumn = 'role_id';
-        } elseif (Schema::hasColumn('user_roles', 'rol_id')) {
-            $roleColumn = 'rol_id';
-        }
-        if ($roleColumn === null) {
-            return null;
-        }
-
-        $roleNameColumn = null;
-        if (Schema::hasColumn('roles', 'nombre')) {
-            $roleNameColumn = 'nombre';
-        } elseif (Schema::hasColumn('roles', 'name')) {
-            $roleNameColumn = 'name';
-        }
-        if ($roleNameColumn === null) {
-            return null;
-        }
-
-        $passwordColumn = null;
-        if (Schema::hasColumn('users', 'password_hash')) {
-            $passwordColumn = 'password_hash';
-        } elseif (Schema::hasColumn('users', 'password')) {
-            $passwordColumn = 'password';
-        }
-        if ($passwordColumn === null) {
-            return null;
-        }
-
-        $query = DB::table('user_roles as ur')
-            ->join('roles as r', 'r.id', '=', 'ur.' . $roleColumn)
-            ->join('users as u', 'u.id', '=', 'ur.user_id')
-            ->where(function ($builder) use ($roleNameColumn): void {
-                $builder
-                    ->whereRaw('LOWER(TRIM(r.' . $roleNameColumn . ')) = ?', ['admin'])
-                    ->orWhereRaw('LOWER(TRIM(r.' . $roleNameColumn . ')) LIKE ?', ['%admin%']);
-            });
-
-        if (Schema::hasColumn('users', 'status')) {
-            $query->where('u.status', '=', 'active');
-        }
-        if (Schema::hasColumn('users', 'locked_until')) {
-            $query->where(function ($builder): void {
-                $builder
-                    ->whereNull('u.locked_until')
-                    ->orWhere('u.locked_until', '<=', now());
-            });
-        }
-
-        $users = $query
-            ->distinct()
-            ->get([
-                'u.id',
-                DB::raw('u.' . $passwordColumn . ' as password_value'),
-            ]);
-
-        foreach ($users as $candidate) {
-            $hash = trim((string) ($candidate->password_value ?? ''));
-            if ($hash === '') {
-                continue;
-            }
-            if (Hash::check($password, $hash)) {
-                return [
-                    'id' => (int) $candidate->id,
-                ];
-            }
-        }
-
-        return null;
     }
 
     /**

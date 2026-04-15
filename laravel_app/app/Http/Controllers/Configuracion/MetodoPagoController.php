@@ -3,14 +3,18 @@
 namespace App\Http\Controllers\Configuracion;
 
 use App\Http\Controllers\Controller;
+use App\Models\CuentaFinanciera;
 use App\Models\MetodoPago;
+use App\Support\CurrencyRateService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class MetodoPagoController extends Controller
 {
@@ -28,27 +32,37 @@ class MetodoPagoController extends Controller
         'otro' => 'Otro',
     ];
 
+    public function __construct(
+        private readonly CurrencyRateService $currencyRateService
+    ) {
+    }
+
     public function list(Request $request): JsonResponse
     {
         $perPage = max(5, min(30, (int) $request->integer('per_page', 10)));
         $search = trim((string) $request->query('q', ''));
+        $supportsFinancialAccounts = Schema::hasTable('cuentas_financieras') && Schema::hasTable('cuenta_financiera_metodo_pago');
 
-        $query = MetodoPago::query()->select([
-            'id',
-            'nombre',
-            'tipo',
-            'moneda',
-            'icono_path',
-            'activo',
-            'permite_cambio',
-            'usa_en_caja',
-            'usa_en_apertura_caja',
-            'requiere_declaracion_cierre',
-            'participa_arqueo_caja',
-            'abre_gaveta',
-            'orden_caja',
-            'created_at',
-        ]);
+        $query = MetodoPago::query()
+            ->select([
+                'id',
+                'nombre',
+                'tipo',
+                'moneda',
+                'icono_path',
+                'activo',
+                'permite_cambio',
+                'usa_en_caja',
+                'usa_en_apertura_caja',
+                'requiere_declaracion_cierre',
+                'participa_arqueo_caja',
+                'abre_gaveta',
+                'orden_caja',
+                'created_at',
+            ]);
+        if ($supportsFinancialAccounts) {
+            $query->with(['cuentasFinancieras:id,nombre,moneda']);
+        }
 
         if ($search !== '') {
             $query->where(function ($builder) use ($search): void {
@@ -67,13 +81,18 @@ class MetodoPagoController extends Controller
         $rows = collect($paginator->items())->map(function (MetodoPago $metodo): array {
             $tipo = trim((string) $metodo->tipo);
             $iconoPath = $this->resolveIconPath($metodo->icono_path);
+            $accounts = Schema::hasTable('cuentas_financieras') && Schema::hasTable('cuenta_financiera_metodo_pago')
+                ? $metodo->cuentasFinancieras
+                    ->sortBy(fn ($account) => [(int) ($account->pivot?->orden ?? 0), (int) $account->id])
+                    ->values()
+                : collect();
 
             return [
                 'id' => (int) $metodo->id,
                 'nombre' => trim((string) $metodo->nombre),
                 'tipo' => $tipo,
                 'tipo_label' => self::TYPE_LABELS[$tipo] ?? ucfirst($tipo),
-                'moneda' => strtoupper(trim((string) $metodo->moneda)),
+                'moneda' => $this->currencyRateService->normalizeCurrency((string) $metodo->moneda),
                 'icono_path' => $iconoPath,
                 'icono_url' => asset($iconoPath),
                 'activo' => (bool) $metodo->activo,
@@ -113,6 +132,17 @@ class MetodoPagoController extends Controller
                 'orden_caja' => Schema::hasColumn('metodos_pago', 'orden_caja')
                     ? (int) ($metodo->orden_caja ?? 0)
                     : 0,
+                'cuentas_financieras_ids' => $accounts
+                    ->pluck('id')
+                    ->map(static fn ($value): int => (int) $value)
+                    ->values()
+                    ->all(),
+                'cuentas_financieras_count' => $accounts->count(),
+                'cuentas_financieras_label' => $accounts->isNotEmpty()
+                    ? $accounts
+                        ->map(static fn ($account): string => trim((string) $account->nombre))
+                        ->implode(', ')
+                    : 'Sin cuentas vinculadas',
                 'creado_el' => optional($metodo->created_at)->format('d/m/Y H:i'),
             ];
         })->values();
@@ -123,6 +153,7 @@ class MetodoPagoController extends Controller
                 ['key' => 'nombre', 'label' => 'Metodo de pago'],
                 ['key' => 'tipo_label', 'label' => 'Tipo'],
                 ['key' => 'moneda', 'label' => 'Moneda'],
+                ['key' => 'cuentas_financieras_label', 'label' => 'Cuentas'],
                 ['key' => 'permite_cambio_label', 'label' => 'Cambio'],
                 ['key' => 'usa_en_apertura_caja_label', 'label' => 'Apertura'],
                 ['key' => 'requiere_declaracion_cierre_label', 'label' => 'Cierre'],
@@ -155,15 +186,20 @@ class MetodoPagoController extends Controller
         }
         $operationalFlags = $this->resolveOperationalFlags($payload);
 
-        $metodo = MetodoPago::query()->create([
-            'nombre' => trim((string) $payload['nombre']),
-            'tipo' => trim((string) $payload['tipo']),
-            'moneda' => strtoupper(trim((string) $payload['moneda'])),
-            'icono_path' => $iconoPath,
-            'activo' => (bool) ($payload['activo'] ?? true),
-            'permite_cambio' => $this->resolvePermiteCambio($payload),
-            ...$operationalFlags,
-        ]);
+        $metodo = DB::transaction(function () use ($payload, $iconoPath, $operationalFlags): MetodoPago {
+            $metodo = MetodoPago::query()->create([
+                'nombre' => trim((string) $payload['nombre']),
+                'tipo' => trim((string) $payload['tipo']),
+                'moneda' => $this->currencyRateService->normalizeCurrency((string) $payload['moneda']),
+                'icono_path' => $iconoPath,
+                'activo' => (bool) ($payload['activo'] ?? true),
+                'permite_cambio' => $this->resolvePermiteCambio($payload),
+                ...$operationalFlags,
+            ]);
+            $this->syncFinancialAccounts($metodo, $payload);
+
+            return $metodo;
+        });
 
         return response()->json([
             'ok' => true,
@@ -190,15 +226,18 @@ class MetodoPagoController extends Controller
         }
         $operationalFlags = $this->resolveOperationalFlags($payload);
 
-        $metodoPago->fill([
-            'nombre' => trim((string) $payload['nombre']),
-            'tipo' => trim((string) $payload['tipo']),
-            'moneda' => strtoupper(trim((string) $payload['moneda'])),
-            'icono_path' => $iconoPath,
-            'activo' => (bool) ($payload['activo'] ?? false),
-            'permite_cambio' => $this->resolvePermiteCambio($payload),
-            ...$operationalFlags,
-        ])->save();
+        DB::transaction(function () use ($metodoPago, $payload, $iconoPath, $operationalFlags): void {
+            $metodoPago->fill([
+                'nombre' => trim((string) $payload['nombre']),
+                'tipo' => trim((string) $payload['tipo']),
+                'moneda' => $this->currencyRateService->normalizeCurrency((string) $payload['moneda']),
+                'icono_path' => $iconoPath,
+                'activo' => (bool) ($payload['activo'] ?? false),
+                'permite_cambio' => $this->resolvePermiteCambio($payload),
+                ...$operationalFlags,
+            ])->save();
+            $this->syncFinancialAccounts($metodoPago, $payload);
+        });
 
         return response()->json([
             'ok' => true,
@@ -210,7 +249,22 @@ class MetodoPagoController extends Controller
     {
         $iconoPath = $this->resolveIconPath($metodoPago->icono_path);
 
+        if (Schema::hasTable('notas_credito_debito') && Schema::hasColumn('notas_credito_debito', 'metodo_pago_id')) {
+            $hasNotes = \Illuminate\Support\Facades\DB::table('notas_credito_debito')
+                ->where('metodo_pago_id', '=', $metodoPago->id)
+                ->exists();
+            if ($hasNotes) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'No se puede eliminar el metodo de pago porque ya tiene notas de credito/debito asociadas.',
+                ], 409);
+            }
+        }
+
         try {
+            if (Schema::hasTable('cuenta_financiera_metodo_pago')) {
+                $metodoPago->cuentasFinancieras()->detach();
+            }
             $metodoPago->delete();
             $this->deleteIconIfCustom($iconoPath);
         } catch (QueryException $exception) {
@@ -226,23 +280,51 @@ class MetodoPagoController extends Controller
         ]);
     }
 
+    public function options(): JsonResponse
+    {
+        $rows = MetodoPago::query()
+            ->where('activo', '=', 1)
+            ->orderBy('orden_caja')
+            ->orderBy('nombre')
+            ->get(['id', 'nombre', 'tipo', 'moneda'])
+            ->map(function (MetodoPago $metodo): array {
+                $currency = $this->currencyRateService->normalizeCurrency((string) $metodo->moneda);
+
+                return [
+                    'id' => (int) $metodo->id,
+                    'nombre' => trim((string) $metodo->nombre),
+                    'label' => trim((string) $metodo->nombre) . ' | ' . $currency,
+                    'tipo' => trim((string) $metodo->tipo),
+                    'moneda' => $currency,
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'rows' => $rows,
+            'meta' => [
+                'currencies' => $this->availableCurrencyOptions(),
+            ],
+        ]);
+    }
+
     /**
      * @return array<string, mixed>
      */
     private function validatePayload(Request $request, ?MetodoPago $current = null): array
     {
         $nameRule = Rule::unique('metodos_pago', 'nombre')
-            ->where(static function ($query) use ($request): void {
+            ->where(function ($query) use ($request): void {
                 $query
                     ->where('tipo', (string) $request->input('tipo'))
-                    ->where('moneda', strtoupper(trim((string) $request->input('moneda'))));
+                    ->where('moneda', $this->currencyRateService->normalizeCurrency((string) $request->input('moneda')));
             });
 
         if ($current !== null) {
             $nameRule = $nameRule->ignore($current->id);
         }
 
-        return $request->validate([
+        $payload = $request->validate([
             'nombre' => ['required', 'string', 'max:80', $nameRule],
             'tipo' => ['required', Rule::in(array_keys(self::TYPE_LABELS))],
             'moneda' => ['required', 'string', 'max:10', 'regex:/^[A-Za-z0-9._-]{2,10}$/'],
@@ -254,6 +336,8 @@ class MetodoPagoController extends Controller
             'participa_arqueo_caja' => ['nullable', 'boolean'],
             'abre_gaveta' => ['nullable', 'boolean'],
             'orden_caja' => ['nullable', 'integer', 'min:0', 'max:9999'],
+            'cuentas_financieras' => ['nullable', 'array'],
+            'cuentas_financieras.*' => ['integer', 'min:1'],
             'usar_icono_default' => ['nullable', 'boolean'],
             'icono' => ['nullable', 'file', 'max:1024', 'mimetypes:image/png,image/jpeg,image/webp,image/svg+xml,image/gif'],
         ], [
@@ -263,9 +347,24 @@ class MetodoPagoController extends Controller
             'tipo.in' => 'El tipo seleccionado no es valido.',
             'moneda.required' => 'La moneda es obligatoria.',
             'moneda.regex' => 'La moneda tiene formato invalido.',
+            'cuentas_financieras.array' => 'Las cuentas financieras seleccionadas no son validas.',
             'icono.max' => 'El icono no debe superar 1 MB.',
             'icono.mimetypes' => 'El icono debe ser PNG, JPG, WEBP, SVG o GIF.',
         ]);
+
+        $payload['moneda'] = $this->currencyRateService->normalizeCurrency((string) ($payload['moneda'] ?? 'VES'));
+        $allowedCurrencies = $this->currencyRateService->availableCurrencies();
+        $currentCurrency = $current?->moneda !== null
+            ? $this->currencyRateService->normalizeCurrency((string) $current->moneda)
+            : null;
+
+        if (! in_array($payload['moneda'], $allowedCurrencies, true) && $payload['moneda'] !== $currentCurrency) {
+            throw ValidationException::withMessages([
+                'moneda' => 'La moneda seleccionada debe existir en las tasas de cambio registradas.',
+            ]);
+        }
+
+        return $payload;
     }
 
     /**
@@ -382,5 +481,76 @@ class MetodoPagoController extends Controller
         if (is_file($fullPath)) {
             @unlink($fullPath);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function syncFinancialAccounts(MetodoPago $metodoPago, array $payload): void
+    {
+        if (!Schema::hasTable('cuenta_financiera_metodo_pago') || !Schema::hasTable('cuentas_financieras')) {
+            return;
+        }
+
+        $ids = collect($payload['cuentas_financieras'] ?? [])
+            ->map(static fn ($value): int => (int) $value)
+            ->filter(static fn (int $value): bool => $value > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($ids === []) {
+            $metodoPago->cuentasFinancieras()->detach();
+            return;
+        }
+
+        $accounts = CuentaFinanciera::query()
+            ->whereIn('id', $ids)
+            ->get(['id', 'nombre', 'moneda', 'activo']);
+
+        if ($accounts->count() !== count($ids)) {
+            throw ValidationException::withMessages([
+                'cuentas_financieras' => 'Una o varias cuentas financieras seleccionadas ya no existen.',
+            ]);
+        }
+
+        $methodCurrency = $this->currencyRateService->normalizeCurrency((string) $metodoPago->moneda);
+        foreach ($accounts as $account) {
+            if (! (bool) $account->activo) {
+                throw ValidationException::withMessages([
+                    'cuentas_financieras' => 'Solo puedes vincular cuentas financieras activas.',
+                ]);
+            }
+
+            if ($this->currencyRateService->normalizeCurrency((string) $account->moneda) !== $methodCurrency) {
+                throw ValidationException::withMessages([
+                    'cuentas_financieras' => 'Las cuentas financieras vinculadas deben usar la misma moneda del metodo.',
+                ]);
+            }
+        }
+
+        $syncPayload = [];
+        foreach (array_values($ids) as $index => $accountId) {
+            $syncPayload[(int) $accountId] = [
+                'orden' => $index + 1,
+                'es_predeterminada' => $index === 0,
+            ];
+        }
+
+        $metodoPago->cuentasFinancieras()->sync($syncPayload);
+    }
+
+    /**
+     * @return array<int, array<string, string>>
+     */
+    private function availableCurrencyOptions(): array
+    {
+        return collect($this->currencyRateService->availableCurrencies())
+            ->map(static fn (string $code): array => [
+                'value' => $code,
+                'label' => $code,
+            ])
+            ->values()
+            ->all();
     }
 }

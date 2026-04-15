@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Models\User;
 use App\Support\PosEquipoRegistry;
+use App\Support\UserAccessService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,7 +21,8 @@ class AuthenticatedSessionController extends Controller
     private const LOCK_MINUTES = 15;
 
     public function __construct(
-        private readonly PosEquipoRegistry $equipoRegistry
+        private readonly PosEquipoRegistry $equipoRegistry,
+        private readonly UserAccessService $userAccess
     ) {
     }
 
@@ -105,6 +107,17 @@ class AuthenticatedSessionController extends Controller
 
         /** @var User $authenticated */
         $authenticated = Auth::user();
+        $roleNames = $this->userAccess->resolveRoleNames((int) $authenticated->id);
+        if ($roleNames === []) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            throw ValidationException::withMessages([
+                'login' => 'Tu usuario no tiene un rol asignado. Contacta al administrador.',
+            ]);
+        }
+
         $authenticated->forceFill([
             'status' => 'active',
             'failed_attempts' => 0,
@@ -119,27 +132,38 @@ class AuthenticatedSessionController extends Controller
             'device_registration_passkey',
         ]);
 
-        $deviceResolution = $this->resolveActiveRegisteredDevice($request, (int) $authenticated->id);
-        if (!($deviceResolution['ok'] ?? false)) {
-            $request->session()->put('device_registration_pending', true);
-            $request->session()->put('device_registration_passkey', Str::random(48));
+        $landingUrl = $this->userAccess->resolveLandingUrl($roleNames);
 
-            return redirect()->route('device.register');
+        if ($this->userAccess->requiresRegisteredDevice($roleNames)) {
+            $deviceResolution = $this->resolveActiveRegisteredDevice($request, (int) $authenticated->id);
+            if (!($deviceResolution['ok'] ?? false)) {
+                $request->session()->put('device_registration_pending', true);
+                $request->session()->put('device_registration_passkey', Str::random(48));
+
+                return redirect()->route('device.register');
+            }
+
+            $redirect = redirect()->intended($landingUrl)->with('flash', [
+                'type' => 'success',
+                'title' => 'Bienvenido',
+                'message' => 'Inicio de sesion exitoso.',
+                'mode' => 'toast',
+            ]);
+
+            $deviceToken = trim((string) ($deviceResolution['token'] ?? ''));
+            if ($deviceToken !== '') {
+                $redirect->withCookie(cookie('pos_equipo_token', $deviceToken, 5256000)); // 10 years in minutes.
+            }
+
+            return $redirect;
         }
 
-        $redirect = redirect()->intended(route('dashboard'))->with('flash', [
+        return redirect()->intended($landingUrl)->with('flash', [
             'type' => 'success',
             'title' => 'Bienvenido',
             'message' => 'Inicio de sesion exitoso.',
             'mode' => 'toast',
         ]);
-
-        $deviceToken = trim((string) ($deviceResolution['token'] ?? ''));
-        if ($deviceToken !== '') {
-            $redirect->withCookie(cookie('pos_equipo_token', $deviceToken, 5256000)); // 10 years in minutes.
-        }
-
-        return $redirect;
     }
 
     public function destroy(Request $request): RedirectResponse
@@ -181,11 +205,7 @@ class AuthenticatedSessionController extends Controller
      */
     private function resolveActiveRegisteredDevice(Request $request, ?int $ownerUserId = null): array
     {
-        $token = trim((string) (
-            $request->cookie('pos_equipo_token')
-            ?? $request->session()->get('pos_equipo_token')
-            ?? ''
-        ));
+        $token = trim((string) $this->equipoRegistry->extractToken($request));
 
         if ($token !== '' && preg_match('/^[A-Za-z0-9._:-]{24,128}$/', $token)) {
             $request->headers->set(PosEquipoRegistry::HEADER_NAME, $token);
@@ -198,21 +218,11 @@ class AuthenticatedSessionController extends Controller
             }
         }
 
-        $recovered = $this->equipoRegistry->recoverPermanentDeviceForRequest($request, $ownerUserId);
-        if (is_array($recovered) && isset($recovered['token']) && isset($recovered['equipo']) && is_array($recovered['equipo'])) {
-            $recoveredToken = trim((string) $recovered['token']);
-            if ($recoveredToken !== '') {
-                $request->session()->put('pos_equipo_token', $recoveredToken);
-                $request->session()->put('pos_equipo_modo', (string) (($recovered['equipo']['tipo_registro'] ?? PosEquipoRegistry::MODE_PERMANENTE)));
-                $request->session()->put('pos_equipo_nombre', (string) (($recovered['equipo']['nombre'] ?? '')));
-                $request->headers->set(PosEquipoRegistry::HEADER_NAME, $recoveredToken);
-
-                return [
-                    'ok' => true,
-                    'token' => $recoveredToken,
-                ];
-            }
-        }
+        $request->session()->forget([
+            'pos_equipo_token',
+            'pos_equipo_modo',
+            'pos_equipo_nombre',
+        ]);
 
         return [
             'ok' => false,

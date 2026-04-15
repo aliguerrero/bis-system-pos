@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class MetodoPago extends Model
 {
@@ -43,5 +44,15 @@ class MetodoPago extends Model
             'created_at' => 'datetime',
             'updated_at' => 'datetime',
         ];
+    }
+
+    public function cuentasFinancieras(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            CuentaFinanciera::class,
+            'cuenta_financiera_metodo_pago',
+            'metodo_pago_id',
+            'cuenta_financiera_id'
+        )->withPivot(['orden', 'es_predeterminada'])->withTimestamps();
     }
 }

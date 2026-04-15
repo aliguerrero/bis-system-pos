@@ -91,22 +91,29 @@ class PosEquipoRegistry
             return null;
         }
 
-        if (!Schema::hasTable('pos_equipos')) {
+        $candidates = $this->findRecoveryCandidatesForRequest($request, $ownerUserId, 2);
+        if (count($candidates) !== 1) {
             return null;
+        }
+
+        $candidateId = (int) ($candidates[0]['id'] ?? 0);
+        if ($candidateId <= 0) {
+            return null;
+        }
+
+        return $this->recoverPermanentDeviceByIdForRequest($request, $candidateId, $ownerUserId);
+    }
+
+    /**
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function listRecoverablePermanentDevices(?int $ownerUserId = null, ?int $branchId = null): Collection
+    {
+        if (!Schema::hasTable('pos_equipos')) {
+            return collect();
         }
 
         $columns = array_flip(Schema::getColumnListing('pos_equipos'));
-        if (!isset($columns['token_hash'])) {
-            return null;
-        }
-
-        $userAgent = Str::limit((string) $request->userAgent(), 120, '');
-        $hostHint = Str::limit((string) $request->getHost(), 120, '');
-        $ip = Str::limit((string) $request->ip(), 45, '');
-        if ($userAgent === '' || $ip === '') {
-            return null;
-        }
-
         $query = DB::table('pos_equipos');
         if (isset($columns['tipo_registro'])) {
             $query->where('tipo_registro', '=', self::MODE_PERMANENTE);
@@ -117,38 +124,56 @@ class PosEquipoRegistry
         if (isset($columns['eliminado_en'])) {
             $query->whereNull('eliminado_en');
         }
+        if ($branchId !== null && $branchId > 0 && isset($columns['sucursal_id'])) {
+            $query->where('sucursal_id', '=', $branchId);
+        }
         if (isset($columns['owner_user_id']) && $ownerUserId !== null && $ownerUserId > 0) {
-            $query->where('owner_user_id', '=', $ownerUserId);
-        }
-        if (isset($columns['dispositivo'])) {
-            $query->where('dispositivo', '=', $userAgent);
-        }
-        if (isset($columns['plataforma'])) {
-            $query->where('plataforma', '=', $this->detectPlatform($userAgent));
-        }
-        if (isset($columns['navegador'])) {
-            $query->where('navegador', '=', $this->detectBrowser($userAgent));
-        }
-        if (isset($columns['ip_ultima'])) {
-            $query->where('ip_ultima', '=', $ip);
-        }
-        if (isset($columns['host_hint'])) {
-            $query->where('host_hint', '=', $hostHint);
+            $query->orderByRaw('CASE WHEN owner_user_id = ? THEN 0 ELSE 1 END', [$ownerUserId]);
         }
 
-        $candidates = $query
+        return $query
             ->orderByDesc('ultimo_acceso_at')
-            ->orderByDesc('updated_at')
-            ->limit(2)
-            ->get($this->buildSelectColumns($columns));
+            ->orderBy('nombre')
+            ->get($this->buildSelectColumns($columns))
+            ->map(fn ($row): array => $this->mapRow($row, $columns))
+            ->values();
+    }
 
-        if ($candidates->count() !== 1) {
+    /**
+     * @return array{token:string,equipo:array<string,mixed>}|null
+     */
+    public function recoverPermanentDeviceByIdForRequest(Request $request, int $equipoId, ?int $ownerUserId = null): ?array
+    {
+        if ($equipoId <= 0 || !Schema::hasTable('pos_equipos')) {
             return null;
         }
 
-        $candidate = $this->mapRow($candidates->first(), $columns);
-        $candidateId = (int) ($candidate['id'] ?? 0);
-        if ($candidateId <= 0) {
+        $columns = array_flip(Schema::getColumnListing('pos_equipos'));
+        if (!isset($columns['token_hash'])) {
+            return null;
+        }
+
+        $query = DB::table('pos_equipos')->where('id', '=', $equipoId);
+        if (isset($columns['tipo_registro'])) {
+            $query->where('tipo_registro', '=', self::MODE_PERMANENTE);
+        }
+        if (isset($columns['eliminado_en'])) {
+            $query->whereNull('eliminado_en');
+        }
+
+        $row = $query->first($this->buildSelectColumns($columns));
+        if ($row === null) {
+            return null;
+        }
+
+        $candidate = $this->mapRow($row, $columns);
+        $isDeleted = isset($columns['eliminado_en']) && $candidate['eliminado_en'] !== null;
+        $isActive = !isset($columns['activo']) || (bool) ($candidate['activo'] ?? true);
+        if ($isDeleted || !$isActive) {
+            return null;
+        }
+
+        if (!$this->assertSingleSessionAccess($request, $candidate)) {
             return null;
         }
 
@@ -175,10 +200,10 @@ class PosEquipoRegistry
         }
 
         DB::table('pos_equipos')
-            ->where('id', '=', $candidateId)
+            ->where('id', '=', $equipoId)
             ->update($update);
 
-        $resolved = $this->resolveById($candidateId);
+        $resolved = $this->resolveById($equipoId);
         if ($resolved === null || (($resolved['activo'] ?? false) !== true)) {
             return null;
         }
@@ -187,6 +212,122 @@ class PosEquipoRegistry
             'token' => $newToken,
             'equipo' => $resolved,
         ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function findRecoveryCandidatesForRequest(Request $request, ?int $ownerUserId = null, int $limit = 5): array
+    {
+        if (!Schema::hasTable('pos_equipos')) {
+            return [];
+        }
+
+        $columns = array_flip(Schema::getColumnListing('pos_equipos'));
+        $userAgent = Str::limit((string) $request->userAgent(), 120, '');
+        $platform = $this->detectPlatform($userAgent);
+        $browser = $this->detectBrowser($userAgent);
+        $ip = Str::limit((string) $request->ip(), 45, '');
+
+        if ($userAgent === '' && $platform === null && $browser === null && $ip === '') {
+            return [];
+        }
+
+        $query = DB::table('pos_equipos');
+        if (isset($columns['tipo_registro'])) {
+            $query->where('tipo_registro', '=', self::MODE_PERMANENTE);
+        }
+        if (isset($columns['activo'])) {
+            $query->where('activo', '=', 1);
+        }
+        if (isset($columns['eliminado_en'])) {
+            $query->whereNull('eliminado_en');
+        }
+        $query->where(function ($builder) use ($columns, $userAgent, $platform, $browser, $ip): void {
+            if (isset($columns['dispositivo']) && $userAgent !== '') {
+                $builder->orWhere('dispositivo', '=', $userAgent);
+            }
+            if (isset($columns['plataforma']) && $platform !== null) {
+                $builder->orWhere('plataforma', '=', $platform);
+            }
+            if (isset($columns['navegador']) && $browser !== null) {
+                $builder->orWhere('navegador', '=', $browser);
+            }
+            if (isset($columns['ip_ultima']) && $ip !== '') {
+                $builder->orWhere('ip_ultima', '=', $ip);
+            }
+        });
+
+        return $query
+            ->orderByDesc('ultimo_acceso_at')
+            ->orderByDesc('updated_at')
+            ->limit(max(5, min(20, $limit * 4)))
+            ->get($this->buildSelectColumns($columns))
+            ->map(fn ($row): array => $this->mapRow($row, $columns))
+            ->map(function (array $candidate) use ($userAgent, $platform, $browser, $ip, $ownerUserId): array {
+                $score = 0;
+
+                $ownerMatches = $ownerUserId !== null
+                    && $ownerUserId > 0
+                    && isset($candidate['owner_user_id'])
+                    && (int) ($candidate['owner_user_id'] ?? 0) === $ownerUserId;
+                $userAgentMatches = $userAgent !== '' && trim((string) ($candidate['dispositivo'] ?? '')) === $userAgent;
+                $platformMatches = $platform !== null && trim((string) ($candidate['plataforma'] ?? '')) === $platform;
+                $browserMatches = $browser !== null && trim((string) ($candidate['navegador'] ?? '')) === $browser;
+                $ipMatches = $ip !== '' && trim((string) ($candidate['ip_ultima'] ?? '')) === $ip;
+
+                if ($ownerMatches) {
+                    $score += 30;
+                }
+                if ($userAgentMatches) {
+                    $score += 40;
+                }
+                if ($platformMatches) {
+                    $score += 15;
+                }
+                if ($browserMatches) {
+                    $score += 15;
+                }
+                if ($ipMatches) {
+                    $score += 5;
+                }
+
+                $candidate['recovery_score'] = $score;
+                $candidate['recovery_owner_match'] = $ownerMatches;
+                $candidate['recovery_exact_device_match'] = $userAgentMatches;
+
+                return $candidate;
+            })
+            ->filter(static function (array $candidate): bool {
+                $score = (int) ($candidate['recovery_score'] ?? 0);
+                $exact = (bool) ($candidate['recovery_exact_device_match'] ?? false);
+                $owner = (bool) ($candidate['recovery_owner_match'] ?? false);
+
+                return $exact || $score >= 45 || ($owner && $score >= 30);
+            })
+            ->sort(static function (array $left, array $right): int {
+                $rightExact = (bool) ($right['recovery_exact_device_match'] ?? false);
+                $leftExact = (bool) ($left['recovery_exact_device_match'] ?? false);
+                if ($rightExact !== $leftExact) {
+                    return $rightExact <=> $leftExact;
+                }
+
+                $rightOwner = (bool) ($right['recovery_owner_match'] ?? false);
+                $leftOwner = (bool) ($left['recovery_owner_match'] ?? false);
+                if ($rightOwner !== $leftOwner) {
+                    return $rightOwner <=> $leftOwner;
+                }
+
+                $scoreCompare = ((int) ($right['recovery_score'] ?? 0)) <=> ((int) ($left['recovery_score'] ?? 0));
+                if ($scoreCompare !== 0) {
+                    return $scoreCompare;
+                }
+
+                return strcmp((string) ($right['ultimo_acceso_at'] ?? ''), (string) ($left['ultimo_acceso_at'] ?? ''));
+            })
+            ->take(max(1, $limit))
+            ->values()
+            ->all();
     }
 
     public function releaseStrictSessionLockForRequest(Request $request): void
@@ -269,9 +410,11 @@ class PosEquipoRegistry
             $lockIsFresh = $updatedAt > 0 && ($nowTs - $updatedAt) <= $lockSeconds;
 
             if ($lockedSession !== '' && !hash_equals($lockedSession, $sessionId) && $lockIsFresh) {
-                $request->attributes->set('pos_equipo_session_conflict', true);
-                $request->attributes->set('pos_equipo_session_conflict_equipo_id', $equipoId);
-                return false;
+                if (!$this->canReuseStrictSessionLock($request, $existingPayload)) {
+                    $request->attributes->set('pos_equipo_session_conflict', true);
+                    $request->attributes->set('pos_equipo_session_conflict_equipo_id', $equipoId);
+                    return false;
+                }
             }
         }
 
@@ -284,6 +427,34 @@ class PosEquipoRegistry
         $this->safeWriteSessionLockPayload($cacheKey, $payload, $lockSeconds);
 
         return true;
+    }
+
+    /**
+     * Permite que el mismo navegador recupere el candado aunque Laravel regenere el session_id
+     * al cambiar de usuario o al cerrar/iniciar sesion.
+     *
+     * @param  array<string, mixed>  $existingPayload
+     */
+    private function canReuseStrictSessionLock(Request $request, array $existingPayload): bool
+    {
+        $lockedUaHash = trim((string) ($existingPayload['ua_hash'] ?? ''));
+        if ($lockedUaHash === '') {
+            return false;
+        }
+
+        $currentUaHash = hash('sha256', Str::limit((string) $request->userAgent(), 160, ''));
+        if (!hash_equals($lockedUaHash, $currentUaHash)) {
+            return false;
+        }
+
+        $lockedIp = trim((string) ($existingPayload['ip'] ?? ''));
+        $currentIp = Str::limit((string) $request->ip(), 45, '');
+
+        if ($lockedIp === '' || $currentIp === '') {
+            return true;
+        }
+
+        return hash_equals($lockedIp, $currentIp);
     }
 
     private function isStrictSingleSessionEnabled(): bool
