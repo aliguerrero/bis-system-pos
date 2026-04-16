@@ -1276,7 +1276,7 @@ class EtiquetaController extends Controller
             return null;
         }
 
-        $recovered = $this->equipoRegistry->recoverPermanentDeviceForRequest($request, $userId);
+        $recovered = $this->equipoRegistry->recoverPermanentDeviceForRequest($request, $userId, true);
         if (
             !is_array($recovered)
             || !isset($recovered['equipo'])

@@ -335,7 +335,8 @@ class InventarioEtiquetasPreviewTest extends TestCase
             ->method('recoverPermanentDeviceForRequest')
             ->with(
                 $this->isInstanceOf(Request::class),
-                7
+                7,
+                true
             )
             ->willReturn([
                 'token' => str_repeat('a', 64),

@@ -85,9 +85,13 @@ class PosEquipoRegistry
      *
      * @return array{token:string,equipo:array<string,mixed>}|null
      */
-    public function recoverPermanentDeviceForRequest(Request $request, ?int $ownerUserId = null): ?array
+    public function recoverPermanentDeviceForRequest(
+        Request $request,
+        ?int $ownerUserId = null,
+        bool $ignoreFeatureFlag = false
+    ): ?array
     {
-        if (!$this->isAutomaticPermanentRecoveryEnabled()) {
+        if (!$ignoreFeatureFlag && !$this->isAutomaticPermanentRecoveryEnabled()) {
             return null;
         }
 
