@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use Illuminate\Http\Request;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -32,7 +33,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        $request = $this->app->bound('request') ? $this->app->make('request') : null;
+        if (!$request instanceof Request) {
+            return;
+        }
+
+        $this->synchronizeRuntimeSessionCookieSettings($request);
     }
 
     private function applyRuntimeOverridesFromEnvFile(): void
@@ -113,6 +119,41 @@ class AppServiceProvider extends ServiceProvider
             'null', '(null)' => null,
             default => $value,
         };
+    }
+
+    private function synchronizeRuntimeSessionCookieSettings(Request $request): void
+    {
+        $baseUrl = trim((string) $request->getBaseUrl());
+        $cookiePath = $baseUrl === '' ? '/' : rtrim($baseUrl, '/');
+        if ($cookiePath === '') {
+            $cookiePath = '/';
+        }
+
+        config()->set('session.path', $cookiePath);
+        config()->set('session.secure', $request->isSecure());
+
+        $configuredDomain = config('session.domain');
+        if (!is_string($configuredDomain)) {
+            return;
+        }
+
+        $configuredDomain = ltrim(trim($configuredDomain), '.');
+        if ($configuredDomain === '') {
+            return;
+        }
+
+        $requestHost = ltrim(trim((string) $request->getHost()), '.');
+        if ($requestHost === '') {
+            config()->set('session.domain', null);
+            return;
+        }
+
+        $matchesHost = $requestHost === $configuredDomain
+            || str_ends_with($requestHost, '.' . $configuredDomain);
+
+        if (!$matchesHost) {
+            config()->set('session.domain', null);
+        }
     }
 
     /**

@@ -1011,6 +1011,26 @@ const initInventarioEtiquetasModule = (scope = document) => {
         return true;
     };
 
+    const sendDirectThermalPrint = async (payload) => {
+        const response = await fetch(urls.print, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(payload),
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data?.ok === false) {
+            throw new Error(String(data?.message || 'No se pudo enviar la impresion termica.'));
+        }
+
+        return data;
+    };
+
     const printA4 = async () => {
         if (!urls.print) return;
         try {
@@ -1031,14 +1051,10 @@ const initInventarioEtiquetasModule = (scope = document) => {
         const thermalFormat = format === 'thermal_80' ? 'thermal_80' : 'thermal_58';
         try {
             const result = await sendPrintRequest(thermalFormat, async (payload) => {
-                return openBrowserPrintPreview({
-                    ...payload,
-                    browser_print: true,
-                    autoprint: true,
-                }, { printImmediately: false });
+                return sendDirectThermalPrint(payload);
             });
             if (result) {
-                toast('success', 'Vista termica abierta para impresion local.');
+                toast('success', String(result?.message || 'Etiquetas enviadas a la impresora termica.'));
             }
         } catch (error) {
             toast('error', error instanceof Error ? error.message : 'No se pudo imprimir en termica.');
@@ -1074,12 +1090,8 @@ const initInventarioEtiquetasModule = (scope = document) => {
                 return;
             }
 
-            await openBrowserPrintPreview({
-                ...payload,
-                browser_print: true,
-                autoprint: true,
-            }, { printImmediately: false });
-            toast('success', 'Prueba termica abierta para impresion local.');
+            const result = await sendDirectThermalPrint(payload);
+            toast('success', String(result?.message || 'Prueba termica enviada a la impresora.'));
         } catch (error) {
             toast('error', error instanceof Error ? error.message : 'No se pudo ejecutar la impresion de prueba.');
         }

@@ -1522,6 +1522,26 @@ const initProductosModule = (scope = document) => {
         }
     };
 
+    const sendDirectLabelPrint = async (payload) => {
+        const response = await fetch(urls.labelPrint, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(payload),
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data?.ok === false) {
+            throw new Error(String(data?.message || 'No se pudo enviar la impresion termica de etiquetas.'));
+        }
+
+        return data;
+    };
+
     const buildLabelPrintConfig = (baseConfig, priceMode = null) => {
         if (!priceMode) {
             return baseConfig || null;
@@ -1573,12 +1593,19 @@ const initProductosModule = (scope = document) => {
             return;
         }
 
-        await openBrowserLabelPrint({
-            ...payload,
-            browser_print: true,
-            autoprint: true,
-        });
-        notify('success', 'Vista termica abierta para imprimir etiquetas localmente.');
+        if (Boolean(statusData?.requires_client)) {
+            await openBrowserLabelPrint({
+                ...payload,
+                browser_print: true,
+                autoprint: true,
+            });
+            notify('success', 'Vista termica abierta para imprimir etiquetas localmente.');
+            syncLabelPrintSummary();
+            return;
+        }
+
+        const result = await sendDirectLabelPrint(payload);
+        notify('success', String(result?.message || 'Etiquetas enviadas a la impresora termica.'));
         syncLabelPrintSummary();
     };
 

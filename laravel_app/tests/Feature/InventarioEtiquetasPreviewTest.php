@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Inventario\EtiquetaController;
+use App\Support\PosEquipoRegistry;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -273,6 +274,52 @@ class InventarioEtiquetasPreviewTest extends TestCase
 
         $ok = $method->invoke($controller, 'Windows', true);
         $this->assertNull($ok);
+    }
+
+    public function test_thermal_printer_availability_reports_direct_windows_queue_when_ready(): void
+    {
+        $controller = new EtiquetaController($this->createMock(PosEquipoRegistry::class));
+        $method = new ReflectionMethod($controller, 'resolveThermalPrinterAvailability');
+        $method->setAccessible(true);
+
+        $status = $method->invoke($controller, [
+            'usa_impresora_termica' => true,
+            'impresora_driver' => 'windows_queue',
+            'impresora_ancho_mm' => 58,
+            'impresora_nombre' => '\\\\caja\\zebra',
+        ], 58, null);
+
+        $this->assertIsArray($status);
+        $this->assertTrue((bool) ($status['can_print'] ?? false));
+        $this->assertFalse((bool) ($status['requires_client'] ?? true));
+        $this->assertSame('windows_queue', $status['print_mode'] ?? null);
+        $this->assertStringContainsString('Windows RAW', (string) ($status['message'] ?? ''));
+    }
+
+    public function test_thermal_printer_availability_reports_runtime_issue_when_windows_queue_is_unavailable(): void
+    {
+        $controller = new EtiquetaController($this->createMock(PosEquipoRegistry::class));
+        $method = new ReflectionMethod($controller, 'resolveThermalPrinterAvailability');
+        $method->setAccessible(true);
+
+        $status = $method->invoke(
+            $controller,
+            [
+                'usa_impresora_termica' => true,
+                'impresora_driver' => 'windows_queue',
+                'impresora_ancho_mm' => 58,
+                'impresora_nombre' => '\\\\caja\\zebra',
+            ],
+            58,
+            'La Cola Windows RAW no esta disponible en este entorno porque el servidor actual usa Linux.'
+        );
+
+        $this->assertIsArray($status);
+        $this->assertFalse((bool) ($status['can_print'] ?? true));
+        $this->assertFalse((bool) ($status['requires_client'] ?? true));
+        $this->assertSame('windows_queue', $status['print_mode'] ?? null);
+        $this->assertStringContainsString('no esta disponible', (string) ($status['message'] ?? ''));
+        $this->assertStringContainsString('Linux', (string) ($status['message'] ?? ''));
     }
 
     public function test_thermal_labels_browser_print_view_renders_autoprint_page(): void

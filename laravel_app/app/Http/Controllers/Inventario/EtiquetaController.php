@@ -224,12 +224,12 @@ class EtiquetaController extends Controller
             'can_print' => !$requiresThermal,
             'requires_thermal' => $requiresThermal,
             'requires_client' => !$requiresThermal,
-            'print_mode' => 'browser_local',
+            'print_mode' => $requiresThermal ? 'unavailable' : 'browser_local',
             'format' => $format,
             'config' => $config,
             'equipo' => null,
             'message' => $requiresThermal
-                ? 'La plantilla termica se abrira para impresion local desde este navegador.'
+                ? 'La impresion termica directa se validara segun la impresora configurada en este equipo.'
                 : 'La plantilla actual se imprimira desde el navegador.',
         ];
 
@@ -252,40 +252,10 @@ class EtiquetaController extends Controller
         }
 
         $requiredWidth = $format === 'thermal_80' ? 80 : 58;
-        $notes = [];
-
-        if (!is_array($equipo)) {
-            $notes[] = 'No se detecto un equipo POS registrado para esta sesion.';
-        } else {
-            if (!(bool) ($equipo['usa_impresora_termica'] ?? false)) {
-                $notes[] = 'La impresora termica esta desactivada para este equipo.';
-            }
-
-            $driver = trim((string) ($equipo['impresora_driver'] ?? ''));
-            if ($driver !== '' && !in_array($driver, ['windows_queue', 'escpos_red'], true)) {
-                $notes[] = 'El equipo no tiene un driver termico directo compatible.';
-            }
-
-            $equipoWidth = ((int) ($equipo['impresora_ancho_mm'] ?? 58)) === 80 ? 80 : 58;
-            if ($requiredWidth !== $equipoWidth) {
-                $notes[] = 'La plantilla actual requiere ' . $requiredWidth . ' mm y el equipo tiene ' . $equipoWidth . ' mm configurados.';
-            }
-
-            if ($driver === 'windows_queue') {
-                $runtimeIssue = $this->resolveWindowsQueueRuntimeIssue();
-                if ($runtimeIssue !== null) {
-                    $notes[] = $runtimeIssue;
-                }
-            }
-        }
-
-        $status['can_print'] = true;
-        $status['requires_client'] = true;
-        $status['print_mode'] = 'browser_local';
-        $status['message'] = 'La plantilla termica se abrira para impresion local desde este navegador. Selecciona una impresora de ' . $requiredWidth . ' mm en el dialogo de impresion.';
-        if ($notes !== []) {
-            $status['message'] .= ' Nota: ' . implode(' ', $notes);
-        }
+        $status = array_merge(
+            $status,
+            $this->resolveThermalPrinterAvailability(is_array($equipo) ? $equipo : null, $requiredWidth)
+        );
 
         return response()->json([
             'ok' => true,
@@ -1288,6 +1258,94 @@ class EtiquetaController extends Controller
         $paperWidth = max(20.0, min((float) $thermalWidth, $paperWidth));
 
         return max(20, (int) round($paperWidth));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $equipo
+     * @return array<string, mixed>
+     */
+    private function resolveThermalPrinterAvailability(
+        ?array $equipo,
+        int $requiredWidth,
+        ?string $windowsRuntimeIssue = null
+    ): array {
+        $driver = '';
+        $notes = [];
+        $canPrintDirectly = false;
+
+        if (!is_array($equipo)) {
+            $notes[] = 'No se detecto un equipo POS registrado para esta sesion.';
+        } else {
+            $enabled = (bool) ($equipo['usa_impresora_termica'] ?? false);
+            $driver = trim((string) ($equipo['impresora_driver'] ?? ''));
+            $equipoWidth = ((int) ($equipo['impresora_ancho_mm'] ?? 58)) === 80 ? 80 : 58;
+
+            if (!$enabled) {
+                $notes[] = 'La impresora termica esta desactivada para este equipo.';
+            }
+
+            if ($driver === '') {
+                $notes[] = 'No hay un driver termico configurado en este equipo.';
+            } elseif (!in_array($driver, ['windows_queue', 'escpos_red'], true)) {
+                $notes[] = 'El equipo no tiene un driver termico directo compatible.';
+            }
+
+            if ($requiredWidth !== $equipoWidth) {
+                $notes[] = 'La plantilla actual requiere ' . $requiredWidth . ' mm y el equipo tiene ' . $equipoWidth . ' mm configurados.';
+            }
+
+            $canPrintDirectly = $enabled
+                && in_array($driver, ['windows_queue', 'escpos_red'], true)
+                && $requiredWidth === $equipoWidth;
+
+            if ($driver === 'windows_queue') {
+                $queueName = trim((string) ($equipo['impresora_nombre'] ?? ''));
+                if ($queueName === '') {
+                    $notes[] = 'No hay cola de impresion configurada en este equipo.';
+                    $canPrintDirectly = false;
+                }
+
+                $runtimeIssue = $windowsRuntimeIssue ?? $this->resolveWindowsQueueRuntimeIssue();
+                if ($runtimeIssue !== null) {
+                    $notes[] = $runtimeIssue;
+                    $canPrintDirectly = false;
+                }
+            }
+
+            if ($driver === 'escpos_red') {
+                $host = trim((string) ($equipo['impresora_host'] ?? ''));
+                $port = (int) ($equipo['impresora_puerto'] ?? 9100);
+                if ($host === '' || $port <= 0) {
+                    $notes[] = 'La impresora de red no tiene host/puerto validos.';
+                    $canPrintDirectly = false;
+                }
+            }
+        }
+
+        if ($canPrintDirectly) {
+            $message = $driver === 'windows_queue'
+                ? 'La impresora termica esta lista para imprimir etiquetas directamente por la cola Windows RAW.'
+                : 'La impresora termica esta lista para imprimir etiquetas directamente por ESC/POS en red.';
+
+            return [
+                'can_print' => true,
+                'requires_client' => false,
+                'print_mode' => $driver,
+                'message' => $message,
+            ];
+        }
+
+        $message = 'La impresion termica directa no esta disponible para este equipo.';
+        if ($notes !== []) {
+            $message .= ' ' . implode(' ', $notes);
+        }
+
+        return [
+            'can_print' => false,
+            'requires_client' => false,
+            'print_mode' => $driver !== '' ? $driver : 'unavailable',
+            'message' => $message,
+        ];
     }
 
     /**
