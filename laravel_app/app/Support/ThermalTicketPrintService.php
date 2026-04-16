@@ -348,6 +348,7 @@ class ThermalTicketPrintService
         $autoPrint = $force || (bool) ($printSettings['auto_imprimir'] ?? false);
         $driver = trim((string) ($printer['driver'] ?? ''));
         $copies = max(1, (int) ($printSettings['copias'] ?? 1));
+        $clientPrintUrl = $this->normalizeClientPrintUrl($browserUrl);
 
         $response = [
             'ok' => false,
@@ -364,11 +365,21 @@ class ThermalTicketPrintService
 
         if (!($printer['enabled'] ?? false)) {
             $response['message'] = 'La impresion termica esta desactivada para este equipo.';
+            if ($autoPrint && $clientPrintUrl !== '') {
+                return $this->finalizeDispatchResponse(
+                    $this->buildClientPrintResponse($response, $clientPrintUrl, $response['message'])
+                );
+            }
             return $this->finalizeDispatchResponse($response);
         }
 
         if (!($printer['is_ready'] ?? false)) {
             $response['message'] = trim((string) ($printer['issues'][0] ?? 'La configuracion de impresora del equipo esta incompleta.'));
+            if ($autoPrint && $clientPrintUrl !== '') {
+                return $this->finalizeDispatchResponse(
+                    $this->buildClientPrintResponse($response, $clientPrintUrl, $response['message'])
+                );
+            }
             return $this->finalizeDispatchResponse($response);
         }
 
@@ -380,12 +391,22 @@ class ThermalTicketPrintService
 
         if ($driver === 'browser') {
             $response['message'] = 'El navegador ya no es un driver termico valido. Configura el equipo con Cola Windows RAW o ESC/POS por red.';
+            if ($clientPrintUrl !== '') {
+                return $this->finalizeDispatchResponse(
+                    $this->buildClientPrintResponse($response, $clientPrintUrl, $response['message'])
+                );
+            }
             return $this->finalizeDispatchResponse($response);
         }
 
         $environmentIssue = $this->resolveDirectPrintEnvironmentIssue($document);
         if ($environmentIssue !== null) {
             $response['message'] = $environmentIssue;
+            if ($clientPrintUrl !== '') {
+                return $this->finalizeDispatchResponse(
+                    $this->buildClientPrintResponse($response, $clientPrintUrl, $response['message'])
+                );
+            }
             return $this->finalizeDispatchResponse($response);
         }
 
@@ -403,9 +424,46 @@ class ThermalTicketPrintService
             $response['attempted'] = true;
             $response['message'] = 'No se pudo enviar el ticket a la impresora: '
                 . $this->normalizeConsoleText((string) $exception->getMessage());
+            if ($clientPrintUrl !== '') {
+                return $this->finalizeDispatchResponse(
+                    $this->buildClientPrintResponse($response, $clientPrintUrl, $response['message'])
+                );
+            }
 
             return $this->finalizeDispatchResponse($response);
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $response
+     * @return array<string, mixed>
+     */
+    private function buildClientPrintResponse(array $response, string $browserUrl, string $reason = ''): array
+    {
+        $response['ok'] = true;
+        $response['available'] = true;
+        $response['attempted'] = false;
+        $response['requires_client'] = true;
+        $response['mode'] = 'browser_client';
+        $response['url'] = $browserUrl;
+        $response['message'] = $this->buildClientPrintMessage($reason);
+
+        return $response;
+    }
+
+    private function normalizeClientPrintUrl(?string $browserUrl): string
+    {
+        return trim((string) ($browserUrl ?? ''));
+    }
+
+    private function buildClientPrintMessage(string $reason = ''): string
+    {
+        $message = 'Se abrira el ticket en este navegador para imprimirlo localmente. Selecciona la impresora termica del equipo y confirma.';
+        $reason = trim($reason);
+
+        return $reason !== ''
+            ? $message . ' Motivo: ' . $reason
+            : $message;
     }
 
     private function canRenderPhpRasterDocument(): bool
@@ -4058,6 +4116,16 @@ PS;
             return null;
         }
 
+        if ($driver === 'windows_queue') {
+            if (PHP_OS_FAMILY !== 'Windows') {
+                return 'La Cola Windows RAW solo puede ejecutarse desde un servidor Windows.';
+            }
+
+            if (!function_exists('exec')) {
+                return 'PHP no tiene habilitada la funcion exec() para usar la Cola Windows RAW.';
+            }
+        }
+
         if (!class_exists(\IntlBreakIterator::class)) {
             return 'La impresion directa requiere la extension intl activa en el PHP del servidor web. Reinicia Apache/PHP y vuelve a probar.';
         }
@@ -4067,6 +4135,14 @@ PS;
 
     private function sendImageToWindowsPrinter(string $pngPath, string $printerName, int $paperWidthMm): void
     {
+        if (PHP_OS_FAMILY !== 'Windows') {
+            throw new RuntimeException('La Cola Windows RAW solo puede ejecutarse desde un servidor Windows.');
+        }
+
+        if (!function_exists('exec')) {
+            throw new RuntimeException('PHP no tiene habilitada la funcion exec() para usar la Cola Windows RAW.');
+        }
+
         $scriptPath = base_path('scripts/print-thermal-image.ps1');
         if (!is_file($scriptPath)) {
             throw new RuntimeException('No existe el script de impresion Windows requerido para esta cola.');

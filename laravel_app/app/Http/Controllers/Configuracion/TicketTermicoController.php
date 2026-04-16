@@ -134,7 +134,14 @@ class TicketTermicoController extends Controller
         }
 
         $document = $this->buildTemplateTestDocument($codigo, $equipo);
-        $printing = $this->thermalTicketPrintService->dispatchDocument($document, null, true);
+        $printing = $this->thermalTicketPrintService->dispatchDocument(
+            $document,
+            route('config.tickets.template.test.browser', [
+                'codigo' => $codigo,
+                'target' => $target,
+            ]),
+            true
+        );
         $status = ($printing['ok'] ?? false) ? 200 : 422;
 
         return response()->json([

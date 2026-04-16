@@ -223,11 +223,13 @@ class EtiquetaController extends Controller
         $status = [
             'can_print' => !$requiresThermal,
             'requires_thermal' => $requiresThermal,
+            'requires_client' => !$requiresThermal,
+            'print_mode' => 'browser_local',
             'format' => $format,
             'config' => $config,
             'equipo' => null,
             'message' => $requiresThermal
-                ? 'Verificando impresora termica del equipo...'
+                ? 'La plantilla termica se abrira para impresion local desde este navegador.'
                 : 'La plantilla actual se imprimira desde el navegador.',
         ];
 
@@ -249,59 +251,41 @@ class EtiquetaController extends Controller
             ]);
         }
 
+        $requiredWidth = $format === 'thermal_80' ? 80 : 58;
+        $notes = [];
+
         if (!is_array($equipo)) {
-            $status['message'] = 'No se detecto un equipo POS registrado para esta sesion.';
-            return response()->json([
-                'ok' => true,
-                'message' => $status['message'],
-                'data' => $status,
-            ]);
-        }
+            $notes[] = 'No se detecto un equipo POS registrado para esta sesion.';
+        } else {
+            if (!(bool) ($equipo['usa_impresora_termica'] ?? false)) {
+                $notes[] = 'La impresora termica esta desactivada para este equipo.';
+            }
 
-        if (!(bool) ($equipo['usa_impresora_termica'] ?? false)) {
-            $status['message'] = 'La impresora termica esta desactivada para este equipo.';
-            return response()->json([
-                'ok' => true,
-                'message' => $status['message'],
-                'data' => $status,
-            ]);
-        }
+            $driver = trim((string) ($equipo['impresora_driver'] ?? ''));
+            if ($driver !== '' && !in_array($driver, ['windows_queue', 'escpos_red'], true)) {
+                $notes[] = 'El equipo no tiene un driver termico directo compatible.';
+            }
 
-        $driver = trim((string) ($equipo['impresora_driver'] ?? ''));
-        if (!in_array($driver, ['windows_queue', 'escpos_red'], true)) {
-            $status['message'] = 'El equipo no tiene un driver termico compatible para etiquetas.';
-            return response()->json([
-                'ok' => true,
-                'message' => $status['message'],
-                'data' => $status,
-            ]);
-        }
+            $equipoWidth = ((int) ($equipo['impresora_ancho_mm'] ?? 58)) === 80 ? 80 : 58;
+            if ($requiredWidth !== $equipoWidth) {
+                $notes[] = 'La plantilla actual requiere ' . $requiredWidth . ' mm y el equipo tiene ' . $equipoWidth . ' mm configurados.';
+            }
 
-        if ($driver === 'windows_queue') {
-            $runtimeIssue = $this->resolveWindowsQueueRuntimeIssue();
-            if ($runtimeIssue !== null) {
-                $status['message'] = $runtimeIssue;
-                return response()->json([
-                    'ok' => true,
-                    'message' => $status['message'],
-                    'data' => $status,
-                ]);
+            if ($driver === 'windows_queue') {
+                $runtimeIssue = $this->resolveWindowsQueueRuntimeIssue();
+                if ($runtimeIssue !== null) {
+                    $notes[] = $runtimeIssue;
+                }
             }
         }
 
-        $requiredWidth = $format === 'thermal_80' ? 80 : 58;
-        $equipoWidth = ((int) ($equipo['impresora_ancho_mm'] ?? 58)) === 80 ? 80 : 58;
-        if ($requiredWidth !== $equipoWidth) {
-            $status['message'] = 'La plantilla actual requiere ' . $requiredWidth . ' mm y el equipo tiene ' . $equipoWidth . ' mm configurados.';
-            return response()->json([
-                'ok' => true,
-                'message' => $status['message'],
-                'data' => $status,
-            ]);
-        }
-
         $status['can_print'] = true;
-        $status['message'] = 'Impresora termica activa y lista para etiquetas.';
+        $status['requires_client'] = true;
+        $status['print_mode'] = 'browser_local';
+        $status['message'] = 'La plantilla termica se abrira para impresion local desde este navegador. Selecciona una impresora de ' . $requiredWidth . ' mm en el dialogo de impresion.';
+        if ($notes !== []) {
+            $status['message'] .= ' Nota: ' . implode(' ', $notes);
+        }
 
         return response()->json([
             'ok' => true,
@@ -318,6 +302,9 @@ class EtiquetaController extends Controller
             'items.*.producto_id' => ['required', 'integer', 'min:1'],
             'items.*.cantidad' => ['required', 'integer', 'min:1', 'max:500'],
             'config' => ['nullable', 'array'],
+            'browser_print' => ['nullable', 'boolean'],
+            'autoprint' => ['nullable', 'boolean'],
+            'embedded' => ['nullable', 'boolean'],
         ]);
 
         $config = $this->resolveRuntimeConfig($payload);
@@ -334,16 +321,40 @@ class EtiquetaController extends Controller
         }
 
         $format = trim((string) ($payload['formato'] ?? 'a4'));
+        $browserPrint = (bool) ($payload['browser_print'] ?? false);
         if ($format === 'a4') {
             return response(view('inventario.etiquetas.print', [
                 'labels' => $labels,
                 'config' => $config,
+                'autoprint' => (bool) ($payload['autoprint'] ?? false),
+                'embedded' => (bool) ($payload['embedded'] ?? false),
             ])->render(), 200, [
                 'Content-Type' => 'text/html; charset=UTF-8',
             ]);
         }
 
         $thermalWidth = $format === 'thermal_80' ? 80 : 58;
+        if ($browserPrint) {
+            $images = $this->buildThermalBrowserLabelImages($labels, $config, $thermalWidth);
+            if ($images === []) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'No se pudieron preparar las etiquetas termicas para impresion en navegador.',
+                ], 422);
+            }
+
+            return response(view('printing.thermal-labels', [
+                'images' => $images,
+                'config' => $config,
+                'paperWidthMm' => $this->resolveThermalLabelPaperWidthMm($config, $thermalWidth),
+                'autoprint' => (bool) ($payload['autoprint'] ?? false),
+                'embedded' => (bool) ($payload['embedded'] ?? false),
+                'title' => 'Etiquetas termicas de inventario',
+            ])->render(), 200, [
+                'Content-Type' => 'text/html; charset=UTF-8',
+            ]);
+        }
+
         $result = $this->printThermalLabels($request, $labels, $config, $thermalWidth);
         if (($result['ok'] ?? false) === true) {
             $this->writeAudit(
@@ -1277,6 +1288,33 @@ class EtiquetaController extends Controller
         $paperWidth = max(20.0, min((float) $thermalWidth, $paperWidth));
 
         return max(20, (int) round($paperWidth));
+    }
+
+    /**
+     * @param  Collection<int, array<string, mixed>>  $labels
+     * @return array<int, array<string, string>>
+     */
+    private function buildThermalBrowserLabelImages(Collection $labels, array $config, int $thermalWidth): array
+    {
+        $images = [];
+
+        foreach ($labels as $label) {
+            if (!is_array($label)) {
+                continue;
+            }
+
+            $binary = $this->buildThermalLabelPngBinary($label, $config, $thermalWidth);
+            if (!is_string($binary) || $binary === '') {
+                continue;
+            }
+
+            $images[] = [
+                'src' => 'data:image/png;base64,' . base64_encode($binary),
+                'alt' => trim((string) ($label['nombre'] ?? 'Etiqueta de inventario')),
+            ];
+        }
+
+        return $images;
     }
 
     private function storeTempBinaryPng(string $binary, string $prefix): ?string

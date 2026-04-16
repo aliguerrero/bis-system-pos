@@ -10,6 +10,42 @@
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const canUsePos = String(root.dataset.canUsePos || '0') === '1';
     const isEmbedded = root.dataset.isEmbed === '1' && window.parent !== window;
+    const openBrowserPrintFrame = (url, key = 'default') => {
+        const targetUrl = String(url || '').trim();
+        if (!targetUrl) {
+            return null;
+        }
+
+        const printUrl = new URL(targetUrl, window.location.href);
+        printUrl.searchParams.set('autoprint', '1');
+        printUrl.searchParams.set('embedded', '1');
+
+        const current = document.querySelector(`iframe[data-browser-print-key="${String(key)}"]`);
+        if (current instanceof HTMLIFrameElement) {
+            current.remove();
+        }
+
+        const frame = document.createElement('iframe');
+        frame.setAttribute('aria-hidden', 'true');
+        frame.tabIndex = -1;
+        frame.className = 'd-none';
+        frame.style.width = '0';
+        frame.style.height = '0';
+        frame.style.border = '0';
+        frame.dataset.browserPrintKey = String(key);
+        frame.src = printUrl.toString();
+
+        document.body.appendChild(frame);
+
+        window.setTimeout(() => {
+            const active = document.querySelector(`iframe[data-browser-print-key="${String(key)}"]`);
+            if (active === frame) {
+                frame.remove();
+            }
+        }, 120000);
+
+        return frame;
+    };
     if (!canUsePos) {
         root.dataset.cierreZReady = '0';
     } else {
@@ -645,6 +681,14 @@
             });
             if (!dialog?.isConfirmed) return;
             const payload = await requestPostJson(sessionReprintUrl(sessionId));
+            const printing = payload?.data?.printing && typeof payload.data.printing === 'object'
+                ? payload.data.printing
+                : null;
+            if (printing?.requires_client && printing?.url) {
+                openBrowserPrintFrame(String(printing.url), `cash-close-reprint-${sessionId}`);
+                notify('info', String(payload?.message || printing?.message || 'Se abrio la impresion local del cierre Z.'));
+                return;
+            }
             notify('success', String(payload?.message || 'Reimpresion enviada.'));
         };
 

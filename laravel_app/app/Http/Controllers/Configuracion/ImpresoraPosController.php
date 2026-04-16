@@ -195,7 +195,11 @@ class ImpresoraPosController extends Controller
         }
 
         $document = $this->thermalTicketPrintService->buildTestDocument($resolvedEquipo);
-        $printing = $this->thermalTicketPrintService->dispatchDocument($document, null, true);
+        $printing = $this->thermalTicketPrintService->dispatchDocument(
+            $document,
+            route('config.printers.test.browser', ['equipo' => $equipo]),
+            true
+        );
         $status = ($printing['ok'] ?? false) ? 200 : 422;
 
         return response()->json([

@@ -85,6 +85,42 @@ if (root) {
 
         window.alert(text);
     };
+    const openBrowserPrintFrame = (url, key = 'default') => {
+        const targetUrl = trimText(url);
+        if (targetUrl === '') {
+            return null;
+        }
+
+        const printUrl = new URL(targetUrl, window.location.href);
+        printUrl.searchParams.set('autoprint', '1');
+        printUrl.searchParams.set('embedded', '1');
+
+        const existing = Array.from(document.querySelectorAll('iframe[data-browser-print-key]'))
+            .find((node) => node instanceof HTMLIFrameElement && node.dataset.browserPrintKey === key);
+        if (existing instanceof HTMLIFrameElement) {
+            existing.remove();
+        }
+
+        const frame = document.createElement('iframe');
+        frame.dataset.browserPrintKey = key;
+        frame.setAttribute('aria-hidden', 'true');
+        frame.tabIndex = -1;
+        frame.className = 'd-none';
+        frame.style.width = '0';
+        frame.style.height = '0';
+        frame.style.border = '0';
+        frame.src = printUrl.toString();
+
+        document.body.appendChild(frame);
+
+        window.setTimeout(() => {
+            if (frame.isConnected) {
+                frame.remove();
+            }
+        }, 120000);
+
+        return frame;
+    };
 
     const getPresetValues = (preset, width) => {
         if (Object.prototype.hasOwnProperty.call(TEXT_PRESET_DEFAULTS, preset)) {
@@ -1142,8 +1178,14 @@ if (root) {
                 throw new Error(String(payload?.message || 'No se pudo procesar la impresion de prueba.'));
             }
 
+            if (printing.requires_client && printing.url) {
+                openBrowserPrintFrame(String(printing.url), `ticket-template-test-${code}-${target}`);
+                notify('info', String(payload?.message || printing?.message || 'Se abrio la impresion local de prueba en este navegador.'));
+                return;
+            }
+
             if (printing.requires_client) {
-                throw new Error('La prueba devolvio una impresion dependiente del cliente. Configura el equipo con un driver termico directo.');
+                throw new Error('La prueba requiere impresion local en el navegador, pero no devolvio una URL valida.');
             }
 
             notify('success', String(payload?.message || 'Prueba de impresion enviada.'));

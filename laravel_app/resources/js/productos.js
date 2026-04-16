@@ -1075,10 +1075,14 @@ const initProductosModule = (scope = document) => {
         const format = String(statusData?.format || 'a4').trim().toLowerCase();
         const orientation = String(statusData?.config?.layout?.thermal_orientation || 'horizontal').trim().toLowerCase();
         const formatLabel = labelFormatLabels[format] || 'A4';
+        const browserLocal = Boolean(statusData?.requires_client);
         if (format === 'a4') {
-            return formatLabel;
+            return browserLocal ? `${formatLabel} · Navegador` : formatLabel;
         }
-        return `${formatLabel} · ${orientation === 'vertical' ? 'Vertical' : 'Horizontal'}`;
+        const orientationLabel = orientation === 'vertical' ? 'Vertical' : 'Horizontal';
+        return browserLocal
+            ? `${formatLabel} · ${orientationLabel} · Navegador`
+            : `${formatLabel} · ${orientationLabel}`;
     };
 
     const canUseLabelPrinting = (statusData) => {
@@ -1086,7 +1090,7 @@ const initProductosModule = (scope = document) => {
             return false;
         }
         if (statusData.requires_thermal) {
-            return Boolean(statusData.can_print);
+            return Boolean(statusData.can_print || statusData.requires_client);
         }
         return true;
     };
@@ -1485,6 +1489,8 @@ const initProductosModule = (scope = document) => {
     };
 
     const openBrowserLabelPrint = async (payload) => {
+        const requestedFormat = String(payload?.formato || 'a4').trim().toLowerCase();
+        const shouldPrintImmediately = requestedFormat === 'a4' && !Boolean(payload?.browser_print);
         const response = await fetch(urls.labelPrint, {
             method: 'POST',
             headers: {
@@ -1511,7 +1517,9 @@ const initProductosModule = (scope = document) => {
         printWindow.document.write(html);
         printWindow.document.close();
         printWindow.focus();
-        printWindow.print();
+        if (shouldPrintImmediately) {
+            printWindow.print();
+        }
     };
 
     const buildLabelPrintConfig = (baseConfig, priceMode = null) => {
@@ -1565,11 +1573,12 @@ const initProductosModule = (scope = document) => {
             return;
         }
 
-        const response = await fetchJson(urls.labelPrint, {
-            method: 'POST',
-            payload,
+        await openBrowserLabelPrint({
+            ...payload,
+            browser_print: true,
+            autoprint: true,
         });
-        notify('success', String(response?.message || 'Etiquetas enviadas a la impresora.'));
+        notify('success', 'Vista termica abierta para imprimir etiquetas localmente.');
         syncLabelPrintSummary();
     };
 

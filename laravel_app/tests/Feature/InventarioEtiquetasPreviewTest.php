@@ -274,4 +274,24 @@ class InventarioEtiquetasPreviewTest extends TestCase
         $ok = $method->invoke($controller, 'Windows', true);
         $this->assertNull($ok);
     }
+
+    public function test_thermal_labels_browser_print_view_renders_autoprint_page(): void
+    {
+        $html = view('printing.thermal-labels', [
+            'images' => [[
+                'src' => 'data:image/png;base64,ZmFrZQ==',
+                'alt' => 'Etiqueta demo',
+            ]],
+            'paperWidthMm' => 54,
+            'autoprint' => true,
+            'embedded' => false,
+            'title' => 'Etiquetas termicas de inventario',
+        ])->render();
+
+        $this->assertStringContainsString('data-label-print-page', $html);
+        $this->assertStringContainsString('data-label-auto-print="1"', $html);
+        $this->assertStringContainsString('js-label-print-now', $html);
+        $this->assertStringContainsString('label-print-image', $html);
+        $this->assertStringContainsString('54mm', $html);
+    }
 }

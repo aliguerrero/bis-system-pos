@@ -980,7 +980,7 @@ const initInventarioEtiquetasModule = (scope = document) => {
         return endpoint(payload);
     };
 
-    const openA4PrintPreview = async (payload) => {
+    const openBrowserPrintPreview = async (payload, { printImmediately = true } = {}) => {
         const response = await fetch(urls.print, {
             method: 'POST',
             headers: {
@@ -1005,7 +1005,9 @@ const initInventarioEtiquetasModule = (scope = document) => {
         printWindow.document.write(html);
         printWindow.document.close();
         printWindow.focus();
-        printWindow.print();
+        if (printImmediately) {
+            printWindow.print();
+        }
         return true;
     };
 
@@ -1013,7 +1015,7 @@ const initInventarioEtiquetasModule = (scope = document) => {
         if (!urls.print) return;
         try {
             const result = await sendPrintRequest('a4', async (payload) => {
-                return openA4PrintPreview(payload);
+                return openBrowserPrintPreview(payload, { printImmediately: true });
             });
             if (result) {
                 toast('success', 'Vista A4 generada para impresion.');
@@ -1029,10 +1031,14 @@ const initInventarioEtiquetasModule = (scope = document) => {
         const thermalFormat = format === 'thermal_80' ? 'thermal_80' : 'thermal_58';
         try {
             const result = await sendPrintRequest(thermalFormat, async (payload) => {
-                return fetchJson(urls.print, { method: 'POST', payload });
+                return openBrowserPrintPreview({
+                    ...payload,
+                    browser_print: true,
+                    autoprint: true,
+                }, { printImmediately: false });
             });
-            if (result?.message) {
-                toast('success', String(result.message));
+            if (result) {
+                toast('success', 'Vista termica abierta para impresion local.');
             }
         } catch (error) {
             toast('error', error instanceof Error ? error.message : 'No se pudo imprimir en termica.');
@@ -1063,16 +1069,17 @@ const initInventarioEtiquetasModule = (scope = document) => {
 
         try {
             if (currentConfig.formato === 'a4') {
-                await openA4PrintPreview(payload);
+                await openBrowserPrintPreview(payload, { printImmediately: true });
                 toast('success', 'Prueba A4 abierta con el producto de muestra.');
                 return;
             }
 
-            const response = await fetchJson(urls.print, {
-                method: 'POST',
-                payload,
-            });
-            toast('success', String(response?.message || 'Prueba termica enviada.'));
+            await openBrowserPrintPreview({
+                ...payload,
+                browser_print: true,
+                autoprint: true,
+            }, { printImmediately: false });
+            toast('success', 'Prueba termica abierta para impresion local.');
         } catch (error) {
             toast('error', error instanceof Error ? error.message : 'No se pudo ejecutar la impresion de prueba.');
         }
