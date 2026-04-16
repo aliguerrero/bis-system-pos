@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\Inventario\EtiquetaController;
 use App\Support\PosEquipoRegistry;
+use Illuminate\Http\Request;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -320,6 +321,46 @@ class InventarioEtiquetasPreviewTest extends TestCase
         $this->assertSame('windows_queue', $status['print_mode'] ?? null);
         $this->assertStringContainsString('no esta disponible', (string) ($status['message'] ?? ''));
         $this->assertStringContainsString('Linux', (string) ($status['message'] ?? ''));
+    }
+
+    public function test_label_printer_equipo_recovers_registered_device_when_token_is_missing(): void
+    {
+        $registry = $this->createMock(PosEquipoRegistry::class);
+        $registry
+            ->expects($this->once())
+            ->method('resolve')
+            ->willReturn(null);
+        $registry
+            ->expects($this->once())
+            ->method('recoverPermanentDeviceForRequest')
+            ->with(
+                $this->isInstanceOf(Request::class),
+                7
+            )
+            ->willReturn([
+                'token' => str_repeat('a', 64),
+                'equipo' => [
+                    'id' => 15,
+                    'nombre' => 'Caja principal',
+                    'tipo_registro' => PosEquipoRegistry::MODE_PERMANENTE,
+                ],
+            ]);
+
+        $controller = new EtiquetaController($registry);
+        $method = new ReflectionMethod($controller, 'resolveLabelPrinterEquipo');
+        $method->setAccessible(true);
+
+        $request = Request::create('/inventario/etiquetas/printer-status', 'GET');
+        $request->setLaravelSession(app('session.store'));
+        $request->setUserResolver(static fn () => new class {
+            public int $id = 7;
+        });
+
+        $equipo = $method->invoke($controller, $request);
+
+        $this->assertIsArray($equipo);
+        $this->assertSame(15, $equipo['id'] ?? null);
+        $this->assertSame(str_repeat('a', 64), $request->session()->get('pos_equipo_token'));
     }
 
     public function test_thermal_labels_browser_print_view_renders_autoprint_page(): void

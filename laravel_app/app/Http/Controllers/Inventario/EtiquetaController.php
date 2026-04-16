@@ -219,7 +219,7 @@ class EtiquetaController extends Controller
         $config = $this->loadConfig();
         $format = trim((string) ($config['formato'] ?? 'a4'));
         $requiresThermal = $format !== 'a4';
-        $equipo = $this->equipoRegistry->resolve($request);
+        $equipo = $this->resolveLabelPrinterEquipo($request);
         $status = [
             'can_print' => !$requiresThermal,
             'requires_thermal' => $requiresThermal,
@@ -1093,7 +1093,7 @@ class EtiquetaController extends Controller
      */
     private function printThermalLabels(Request $request, Collection $labels, array $config, int $thermalWidth): array
     {
-        $equipo = $this->equipoRegistry->resolve($request);
+        $equipo = $this->resolveLabelPrinterEquipo($request);
         if (!is_array($equipo)) {
             return [
                 'ok' => false,
@@ -1258,6 +1258,48 @@ class EtiquetaController extends Controller
         $paperWidth = max(20.0, min((float) $thermalWidth, $paperWidth));
 
         return max(20, (int) round($paperWidth));
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveLabelPrinterEquipo(Request $request): ?array
+    {
+        $equipo = $this->equipoRegistry->resolve($request);
+        if (is_array($equipo)) {
+            return $equipo;
+        }
+
+        $user = $request->user();
+        $userId = $user && isset($user->id) ? (int) $user->id : 0;
+        if ($userId <= 0) {
+            return null;
+        }
+
+        $recovered = $this->equipoRegistry->recoverPermanentDeviceForRequest($request, $userId);
+        if (
+            !is_array($recovered)
+            || !isset($recovered['equipo'])
+            || !is_array($recovered['equipo'])
+        ) {
+            return null;
+        }
+
+        $token = trim((string) ($recovered['token'] ?? ''));
+        if ($token !== '') {
+            $request->headers->set(PosEquipoRegistry::HEADER_NAME, $token);
+            $request->session()->put('pos_equipo_token', $token);
+            $request->session()->put(
+                'pos_equipo_modo',
+                (string) (($recovered['equipo']['tipo_registro'] ?? PosEquipoRegistry::MODE_PERMANENTE))
+            );
+            $request->session()->put(
+                'pos_equipo_nombre',
+                (string) (($recovered['equipo']['nombre'] ?? $recovered['equipo']['nombre_visible'] ?? ''))
+            );
+        }
+
+        return $recovered['equipo'];
     }
 
     /**
