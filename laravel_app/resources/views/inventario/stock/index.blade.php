@@ -65,22 +65,24 @@
             </summary>
             <div class="ventas-control-disclosure-body">
                 <div class="products-search-shell">
-                    <input
-                        type="search"
-                        class="form-control products-search js-stock-search"
-                        placeholder="Buscar por almacen, sucursal, SKU o producto..."
-                        maxlength="120"
-                    >
-                    <button
-                        type="button"
-                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-stock-search-scanner"
-                        title="Escanear para buscar stock"
-                        aria-label="Escanear para buscar stock"
-                        aria-hidden="true"
-                        disabled
-                    >
-                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                    </button>
+                    <div class="products-search-input-wrap">
+                        <input
+                            type="search"
+                            class="form-control products-search js-stock-search"
+                            placeholder="Buscar por almacen, sucursal, SKU o producto..."
+                            maxlength="120"
+                        >
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only products-search-scan-btn js-stock-search-scanner"
+                            title="Escanear para buscar stock"
+                            aria-label="Escanear para buscar stock"
+                            aria-hidden="true"
+                            disabled
+                        >
+                            <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
         </details>

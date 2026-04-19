@@ -89,4 +89,18 @@ class AppServiceProviderSessionConfigTest extends TestCase
         $this->assertTrue((bool) config('session.secure'));
         $this->assertSame('page.gd', config('session.domain'));
     }
+
+    public function test_register_sets_runtime_compiled_view_directory(): void
+    {
+        config()->set('view.compiled', null);
+
+        $provider = new AppServiceProvider($this->app);
+        $provider->register();
+
+        $compiledPath = config('view.compiled');
+
+        $this->assertIsString($compiledPath);
+        $this->assertNotSame('', $compiledPath);
+        $this->assertDirectoryExists($compiledPath);
+    }
 }

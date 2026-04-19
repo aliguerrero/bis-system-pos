@@ -49,6 +49,7 @@ class ProductoController extends Controller
     {
         $perPage = max(5, min(30, (int) $request->integer('per_page', 12)));
         $search = trim((string) $request->query('q', ''));
+        $categoryFilter = $this->normalizeProductCategoryFilter((string) $request->query('categoria_id', ''));
 
         $query = DB::table('productos as p')
             ->leftJoin('producto_categorias as c', 'c.id', '=', 'p.categoria_id')
@@ -90,6 +91,10 @@ class ProductoController extends Controller
                     ->orWhere('p.nombre', 'like', "%{$search}%")
                     ->orWhere('c.nombre', 'like', "%{$search}%");
             });
+        }
+
+        if ($categoryFilter !== null) {
+            $query->where('p.categoria_id', '=', $categoryFilter);
         }
 
         $paginator = $query
@@ -230,6 +235,7 @@ class ProductoController extends Controller
             ],
             'filters' => [
                 'q' => $search,
+                'categoria_id' => $categoryFilter,
             ],
             'summary' => [
                 'total_items' => (int) DB::table('productos')->count('id'),
@@ -237,6 +243,13 @@ class ProductoController extends Controller
                 'total_stock_label' => InventoryNumberFormatter::labelGenericQuantity($totalStockSum),
             ],
         ]);
+    }
+
+    private function normalizeProductCategoryFilter(string $value): ?int
+    {
+        $normalized = (int) trim($value);
+
+        return $normalized > 0 ? $normalized : null;
     }
 
     /**

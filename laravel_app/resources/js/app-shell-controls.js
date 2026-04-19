@@ -872,13 +872,42 @@ if (body instanceof HTMLBodyElement && body.classList.contains('app-body')) {
             });
         };
 
+        const fieldAllowsVirtualKeyboardNegative = (field) => (
+            isHtmlElement(field)
+            && String(field.dataset.appVkAllowNegative || field.dataset.posVkAllowNegative || '0') === '1'
+        );
+
+        const fieldAllowsVirtualKeyboardDecimal = (field) => {
+            if (!isInputElement(field)) return false;
+            const currentInputMode = String(field.getAttribute('inputmode') || '').trim().toLowerCase();
+            const originalInputMode = field.dataset.appVkManaged === '1'
+                ? String(field.dataset.appVkInputmodeOriginal || '').trim().toLowerCase()
+                : '';
+            const inputmode = (
+                currentInputMode === 'none'
+                && originalInputMode !== ''
+                && originalInputMode !== '__none__'
+            )
+                ? originalInputMode
+                : currentInputMode;
+            return inputmode === 'decimal';
+        };
+
         const getVirtualKeyboardRows = () => {
             if (String(state.mobileKeyboard.layout || 'text') === 'numeric') {
+                const allowNegative = fieldAllowsVirtualKeyboardNegative(state.mobileKeyboard.activeField);
+                const allowDecimal = fieldAllowsVirtualKeyboardDecimal(state.mobileKeyboard.activeField);
                 return [
                     ['1', '2', '3', 'backspace'],
                     ['4', '5', '6', 'clear'],
                     ['7', '8', '9', 'enter'],
-                    ['left', ',', '0', '.', 'right'],
+                    allowDecimal && allowNegative
+                        ? ['left', '-', ',', '0', '.', 'right']
+                        : (allowDecimal
+                            ? ['left', ',', '0', '.', 'right']
+                            : (allowNegative
+                                ? ['left', '-', '0', 'right']
+                                : ['left', '0', 'right'])),
                 ];
             }
             if (state.mobileKeyboard.symbols) {
@@ -1164,6 +1193,25 @@ if (body instanceof HTMLBodyElement && body.classList.contains('app-body')) {
             dispatchFieldInputEvent(field);
         };
 
+        const toggleVirtualFieldNegativeSign = (field) => {
+            if (!isTextControlElement(field)) return;
+            const value = String(field.value || '');
+            const start = typeof field.selectionStart === 'number' ? field.selectionStart : value.length;
+            const end = typeof field.selectionEnd === 'number' ? field.selectionEnd : start;
+            const hasNegative = value.startsWith('-');
+            const nextValue = hasNegative ? value.slice(1) : `-${value}`;
+            const nextStart = hasNegative
+                ? Math.max(0, start - 1)
+                : start + 1;
+            const nextEnd = hasNegative
+                ? Math.max(0, end - 1)
+                : end + 1;
+
+            field.value = nextValue;
+            setFieldSelectionRangeSafe(field, nextStart, nextEnd);
+            dispatchFieldInputEvent(field);
+        };
+
         const removeVirtualFieldCharacter = (field) => {
             if (!isTextControlElement(field)) return;
             const value = String(field.value || '');
@@ -1313,6 +1361,10 @@ if (body instanceof HTMLBodyElement && body.classList.contains('app-body')) {
             const key = String(rawKey || '');
             const field = state.mobileKeyboard.activeField;
             if (!field || !isVirtualKeyboardField(field)) return;
+            const numericAllowsNegative = state.mobileKeyboard.layout === 'numeric'
+                && fieldAllowsVirtualKeyboardNegative(field);
+            const numericAllowsDecimal = state.mobileKeyboard.layout === 'numeric'
+                && fieldAllowsVirtualKeyboardDecimal(field);
 
             if (key === 'left') {
                 moveVirtualFieldCursor(field, -1);
@@ -1387,7 +1439,18 @@ if (body instanceof HTMLBodyElement && body.classList.contains('app-body')) {
                 return;
             }
 
-            if (state.mobileKeyboard.layout === 'numeric' && !/^\d$/.test(key) && key !== '.' && key !== ',') {
+            if (key === '-' && numericAllowsNegative) {
+                toggleVirtualFieldNegativeSign(field);
+                ensureFieldVisible(field);
+                return;
+            }
+
+            if (
+                state.mobileKeyboard.layout === 'numeric'
+                && !/^\d$/.test(key)
+                && !(numericAllowsDecimal && (key === '.' || key === ','))
+                && !(key === '-' && numericAllowsNegative)
+            ) {
                 ensureFieldVisible(field);
                 return;
             }

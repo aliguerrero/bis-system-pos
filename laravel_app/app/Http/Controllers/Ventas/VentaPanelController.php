@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\BiopagoConfiguracion;
 use App\Support\AdminCredentialResolver;
 use App\Support\BiopagoGateway;
+use App\Support\PosSaleInventoryMovementService;
 use App\Support\PosAdminApprovalService;
 use App\Support\ProductUnitCatalog;
 use App\Support\PosEquipoRegistry;
@@ -85,7 +86,8 @@ class VentaPanelController extends Controller
         private readonly TiendaOnlineCartService $tiendaOnlineCartService,
         private readonly UserAccessService $userAccess,
         private readonly AdminCredentialResolver $adminCredentialResolver,
-        private readonly PosAdminApprovalService $posAdminApprovals
+        private readonly PosAdminApprovalService $posAdminApprovals,
+        private readonly PosSaleInventoryMovementService $posSaleInventoryMovements
     ) {
     }
 
@@ -3428,9 +3430,15 @@ class VentaPanelController extends Controller
                     $draftId !== null ? 'draft' : 'pos_live',
                     $equipoId
                 );
-                $this->consumePhysicalStockForSale(
+                $consumptions = $this->posSaleInventoryMovements->consumeForSale(
                     $reservationMap,
                     isset($payload['sucursal_id']) ? (int) $payload['sucursal_id'] : null
+                );
+                $this->posSaleInventoryMovements->writeSaleOutputMovements(
+                    $consumptions,
+                    (string) ($payload['documento_numero'] ?? ('VENTA-' . $saleId)),
+                    $request->user() ? (int) $request->user()->id : null,
+                    isset($payload['fecha']) ? (string) $payload['fecha'] : null
                 );
                 $this->consumeSaleReservations($draftId !== null ? $saleId : null, $scopeToken, array_keys($reservationMap));
             }
@@ -10538,156 +10546,6 @@ class VentaPanelController extends Controller
             'expires_at' => null,
             'updated_at' => now(),
         ]);
-    }
-
-    /**
-     * @param  array<int, float>  $productDemand
-     */
-    private function consumePhysicalStockForSale(array $productDemand, ?int $preferredBranchId = null): void
-    {
-        $normalizedDemand = collect($productDemand)
-            ->mapWithKeys(static function ($qty, $productId): array {
-                $id = (int) $productId;
-                $safeQty = round((float) $qty, 4);
-                if ($id <= 0 || $safeQty <= 0) {
-                    return [];
-                }
-
-                return [$id => $safeQty];
-            })
-            ->all();
-        if ($normalizedDemand === []) {
-            return;
-        }
-        if (!Schema::hasTable('stock')) {
-            throw ValidationException::withMessages([
-                'items' => 'No se encontro la tabla de stock para descontar la venta emitida.',
-            ]);
-        }
-
-        $productIds = array_keys($normalizedDemand);
-        $productLabels = DB::table('productos')
-            ->whereIn('id', $productIds)
-            ->pluck('nombre', 'id')
-            ->map(static fn ($label): string => trim((string) $label))
-            ->all();
-
-        $stockQuery = DB::table('stock as st')
-            ->whereIn('st.producto_id', $productIds);
-
-        if (Schema::hasTable('almacenes')) {
-            $stockQuery->leftJoin('almacenes as a', 'a.id', '=', 'st.almacen_id');
-        }
-
-        $stockQuery->select([
-            'st.almacen_id',
-            'st.producto_id',
-            'st.cantidad',
-        ]);
-
-        if (Schema::hasTable('almacenes')) {
-            if (Schema::hasColumn('almacenes', 'sucursal_id')) {
-                $stockQuery->addSelect('a.sucursal_id');
-                if ($preferredBranchId !== null && $preferredBranchId > 0) {
-                    $stockQuery->orderByRaw(
-                        'CASE WHEN a.sucursal_id = ? THEN 0 ELSE 1 END',
-                        [$preferredBranchId]
-                    );
-                }
-            }
-            if (Schema::hasColumn('almacenes', 'activo')) {
-                $stockQuery->addSelect('a.activo');
-                $stockQuery->orderByDesc('a.activo');
-            }
-            if (Schema::hasColumn('almacenes', 'predeterminado')) {
-                $stockQuery->orderByDesc('a.predeterminado');
-            }
-            if (Schema::hasColumn('almacenes', 'principal')) {
-                $stockQuery->orderByDesc('a.principal');
-            }
-            if (Schema::hasColumn('almacenes', 'es_principal')) {
-                $stockQuery->orderByDesc('a.es_principal');
-            }
-            if (Schema::hasColumn('almacenes', 'orden')) {
-                $stockQuery->orderBy('a.orden');
-            }
-            if (Schema::hasColumn('almacenes', 'nombre')) {
-                $stockQuery->orderBy('a.nombre');
-            }
-        }
-
-        $stockRows = $stockQuery
-            ->orderBy('st.producto_id')
-            ->orderBy('st.almacen_id')
-            ->lockForUpdate()
-            ->get();
-
-        $rowsByProduct = [];
-        foreach ($stockRows as $row) {
-            $productId = (int) ($row->producto_id ?? 0);
-            if ($productId <= 0) {
-                continue;
-            }
-            if (!isset($rowsByProduct[$productId])) {
-                $rowsByProduct[$productId] = [];
-            }
-            $rowsByProduct[$productId][] = $row;
-        }
-
-        foreach ($normalizedDemand as $productId => $requiredQty) {
-            $rows = $rowsByProduct[(int) $productId] ?? [];
-            $availableQty = round(collect($rows)->sum(static function ($row): float {
-                return max(0, round((float) ($row->cantidad ?? 0), 4));
-            }), 4);
-            if ($availableQty + 0.0001 < $requiredQty) {
-                $label = trim((string) ($productLabels[(int) $productId] ?? ''));
-                if ($label === '') {
-                    $label = 'ID ' . (int) $productId;
-                }
-
-                throw ValidationException::withMessages([
-                    'items' => "Stock insuficiente para {$label}. Disponible: " . number_format($availableQty, 4, ',', '.'),
-                ]);
-            }
-
-            $remaining = $requiredQty;
-            foreach ($rows as $row) {
-                $currentQty = round((float) ($row->cantidad ?? 0), 4);
-                if ($currentQty <= 0 || $remaining <= 0.0001) {
-                    continue;
-                }
-
-                $consumedQty = round(min($currentQty, $remaining), 4);
-                $newQty = round(max(0, $currentQty - $consumedQty), 4);
-                $updateData = [
-                    'cantidad' => number_format($newQty, 4, '.', ''),
-                ];
-                if (Schema::hasColumn('stock', 'actualizado_en')) {
-                    $updateData['actualizado_en'] = now();
-                }
-                if (Schema::hasColumn('stock', 'updated_at')) {
-                    $updateData['updated_at'] = now();
-                }
-
-                DB::table('stock')
-                    ->where('almacen_id', '=', (int) $row->almacen_id)
-                    ->where('producto_id', '=', (int) $productId)
-                    ->update($updateData);
-
-                $remaining = round($remaining - $consumedQty, 4);
-            }
-
-            if ($remaining > 0.0001) {
-                $label = trim((string) ($productLabels[(int) $productId] ?? ''));
-                if ($label === '') {
-                    $label = 'ID ' . (int) $productId;
-                }
-
-                throw ValidationException::withMessages([
-                    'items' => "No se pudo descontar completamente el stock de {$label}. Reintenta la venta.",
-                ]);
-            }
-        }
     }
 
     private function databaseErrorMessage(QueryException $exception, string $fallback): string

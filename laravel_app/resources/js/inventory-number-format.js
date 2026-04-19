@@ -44,6 +44,7 @@ export const formatQuantityNumber = (value, unit, locale = false) => (
 export const configureQuantityInput = (input, unit, {
     min = '0',
     positive = false,
+    allowNegative = false,
     defaultValue = null,
     fallbackIntegerPlaceholder = '1',
 } = {}) => {
@@ -52,9 +53,18 @@ export const configureQuantityInput = (input, unit, {
     }
 
     const decimals = quantityDecimalsForUnit(unit);
+    const allowDecimal = quantityAllowsDecimal(unit);
     input.step = quantityStepForUnit(unit, { positive });
     input.placeholder = quantityPlaceholderForUnit(unit, fallbackIntegerPlaceholder);
     input.min = positive ? (decimals > 0 ? '0.001' : '1') : String(min);
+    input.setAttribute('inputmode', allowDecimal ? 'decimal' : 'numeric');
+    input.dataset.appVkLayout = 'numeric';
+
+    if (allowNegative) {
+        input.dataset.appVkAllowNegative = '1';
+    } else {
+        delete input.dataset.appVkAllowNegative;
+    }
 
     if (defaultValue !== null && defaultValue !== undefined && defaultValue !== '') {
         input.value = formatQuantityNumber(defaultValue, unit, false);

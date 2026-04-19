@@ -27,13 +27,16 @@ const initProductosModule = (scope = document) => {
         deactivate: String(root.dataset.deactivateUrlTemplate || ''),
         labelProducts: String(root.dataset.labelProductsUrl || ''),
         labelPrint: String(root.dataset.labelPrintUrl || ''),
+        labelPdf: String(root.dataset.labelPdfUrl || ''),
         labelStatus: String(root.dataset.labelStatusUrl || ''),
     };
 
     const ui = {
         search: root.querySelector('.js-products-search'),
+        searchCategory: root.querySelector('.js-products-category-filter'),
         searchScanner: root.querySelector('.js-products-search-scanner'),
         refresh: root.querySelector('.js-products-refresh'),
+        labelFormatQuick: root.querySelector('.js-products-label-format'),
         labelsOpen: root.querySelector('.js-products-labels-open'),
         fullscreen: root.querySelector('.js-products-fullscreen'),
         selectPage: root.querySelector('.js-products-select-page'),
@@ -62,6 +65,11 @@ const initProductosModule = (scope = document) => {
         document.body.append(labelModalEl);
     }
     const labelModal = labelModalEl ? new bootstrap.Modal(labelModalEl) : null;
+    const labelPreviewModalEl = document.getElementById('productoEtiquetasPreviewModal');
+    if (labelPreviewModalEl instanceof HTMLElement && labelPreviewModalEl.parentElement !== document.body) {
+        document.body.append(labelPreviewModalEl);
+    }
+    const labelPreviewModal = labelPreviewModalEl ? new bootstrap.Modal(labelPreviewModalEl) : null;
 
     const form = {
         form: modalEl?.querySelector('.js-producto-form'),
@@ -179,11 +187,14 @@ const initProductosModule = (scope = document) => {
 
     const labelPrint = {
         status: labelModalEl?.querySelector('.js-product-label-status'),
+        debug: labelModalEl?.querySelector('.js-product-label-debug'),
         format: labelModalEl?.querySelector('.js-product-label-format'),
+        formatSelect: labelModalEl?.querySelector('.js-product-label-format-select'),
         selectedCount: labelModalEl?.querySelector('.js-product-label-selected-count'),
         selectedQty: labelModalEl?.querySelector('.js-product-label-selected-qty'),
         resultsCount: labelModalEl?.querySelector('.js-product-label-results-count'),
         search: labelModalEl?.querySelector('.js-product-label-search'),
+        searchCategory: labelModalEl?.querySelector('.js-product-label-category-filter'),
         searchScanner: labelModalEl?.querySelector('.js-product-label-search-scanner'),
         refresh: labelModalEl?.querySelector('.js-product-label-refresh'),
         fullscreen: labelModalEl?.querySelector('.js-product-label-fullscreen'),
@@ -196,10 +207,20 @@ const initProductosModule = (scope = document) => {
         pagination: labelModalEl?.querySelector('.js-product-label-pagination'),
         print: labelModalEl?.querySelector('.js-product-label-print'),
     };
+    const labelPreview = {
+        title: labelPreviewModalEl?.querySelector('#productoEtiquetasPreviewModalLabel'),
+        status: labelPreviewModalEl?.querySelector('.js-product-label-preview-status'),
+        loading: labelPreviewModalEl?.querySelector('.js-product-label-preview-loading'),
+        loadingText: labelPreviewModalEl?.querySelector('.js-product-label-preview-loading-text'),
+        frame: labelPreviewModalEl?.querySelector('.js-product-label-preview-frame'),
+        download: labelPreviewModalEl?.querySelector('.js-product-label-preview-download'),
+        print: labelPreviewModalEl?.querySelector('.js-product-label-preview-print'),
+    };
 
     const state = {
         page: 1,
         search: '',
+        categoryFilter: '',
         requestToken: 0,
         searchTimeout: null,
         fullscreen: false,
@@ -224,11 +245,16 @@ const initProductosModule = (scope = document) => {
         labelPrinting: {
             status: null,
             config: null,
+            selectedTemplateKey: 'a4',
+            selectionInitialized: false,
+            previewReady: false,
+            previewPayload: null,
             rows: [],
             selected: new Map(),
             meta: {},
             page: 1,
             search: '',
+            categoryFilter: '',
             requestToken: 0,
             searchTimeout: null,
         },
@@ -451,14 +477,47 @@ const initProductosModule = (scope = document) => {
         maximumFractionDigits: decimals,
     });
 
-    const labelFormatLabels = {
-        a4: 'A4',
-        thermal_58: 'Termica 58 mm',
-        thermal_80: 'Termica 80 mm',
+    const labelTemplateOptions = [
+        { value: 'a4', label: 'A4', format: 'a4', orientation: null },
+        { value: 'thermal_58_vertical', label: '58 V', format: 'thermal_58', orientation: 'vertical' },
+        { value: 'thermal_58_horizontal', label: '58 H', format: 'thermal_58', orientation: 'horizontal' },
+        { value: 'thermal_80_vertical', label: '80 V', format: 'thermal_80', orientation: 'vertical' },
+        { value: 'thermal_80_horizontal', label: '80 H', format: 'thermal_80', orientation: 'horizontal' },
+    ];
+    const labelTemplateOptionMap = new Map(labelTemplateOptions.map((option) => [option.value, option]));
+    const normalizeLabelTemplateKey = (value) => {
+        const normalized = String(value || '').trim().toLowerCase();
+        return labelTemplateOptionMap.has(normalized) ? normalized : 'a4';
+    };
+
+    const resolveLabelTemplateSelection = (value) => (
+        labelTemplateOptionMap.get(normalizeLabelTemplateKey(value))
+        || labelTemplateOptionMap.get('a4')
+    );
+
+    const resolveTemplateKeyFromStatus = (statusData) => {
+        const configKey = String(statusData?.config?.designer?.active_template_key || '').trim().toLowerCase();
+        if (labelTemplateOptionMap.has(configKey)) {
+            return configKey;
+        }
+
+        const format = String(statusData?.format || 'a4').trim().toLowerCase();
+        const orientation = String(statusData?.config?.layout?.thermal_orientation || 'horizontal').trim().toLowerCase();
+        if (format === 'thermal_80') {
+            return orientation === 'vertical' ? 'thermal_80_vertical' : 'thermal_80_horizontal';
+        }
+        if (format === 'thermal_58') {
+            return orientation === 'vertical' ? 'thermal_58_vertical' : 'thermal_58_horizontal';
+        }
+        return 'a4';
     };
 
     const routeWithId = (template, id) => String(template || '').replace('__id__', String(id));
     const productListColspan = 8;
+    const normalizeProductCategoryFilter = (value) => {
+        const normalized = Number.parseInt(String(value || '').trim(), 10);
+        return Number.isInteger(normalized) && normalized > 0 ? String(normalized) : '';
+    };
 
     const setTableLoading = () => {
         if (ui.tbody) {
@@ -794,6 +853,9 @@ const initProductosModule = (scope = document) => {
             if (state.search) {
                 params.set('q', state.search);
             }
+            if (state.categoryFilter) {
+                params.set('categoria_id', state.categoryFilter);
+            }
 
             const response = await fetch(`${urls.list}?${params.toString()}`, {
                 headers: {
@@ -964,6 +1026,12 @@ const initProductosModule = (scope = document) => {
         selectEl.innerHTML = optionMarkup(rows, selectedId, placeholder);
     };
 
+    const syncCategoryFilterOptions = () => {
+        const rows = Array.isArray(state.options.categorias) ? state.options.categorias : [];
+        fillSelectOptions(ui.searchCategory, rows, state.categoryFilter || null, 'Todas las categorias');
+        fillSelectOptions(labelPrint.searchCategory, rows, state.labelPrinting.categoryFilter || null, 'Todas las categorias');
+    };
+
     const fillCurrencyOptions = (selectedCode = 'VES') => {
         if (!(form.moneda instanceof HTMLSelectElement)) return;
         const rows = Array.isArray(state.options.monedas) ? state.options.monedas : [];
@@ -1071,34 +1139,242 @@ const initProductosModule = (scope = document) => {
         }
     };
 
-    const resolveLabelOutputText = (statusData) => {
-        const format = String(statusData?.format || 'a4').trim().toLowerCase();
-        const orientation = String(statusData?.config?.layout?.thermal_orientation || 'horizontal').trim().toLowerCase();
-        const formatLabel = labelFormatLabels[format] || 'A4';
-        const browserLocal = Boolean(statusData?.requires_client);
-        if (format === 'a4') {
-            return browserLocal ? `${formatLabel} · Navegador` : formatLabel;
+    const getSelectedLabelTemplateKey = () => normalizeLabelTemplateKey(state.labelPrinting.selectedTemplateKey || 'a4');
+
+    const syncLabelFormatInputs = (value) => {
+        const normalized = normalizeLabelTemplateKey(value);
+        if (ui.labelFormatQuick instanceof HTMLSelectElement) {
+            ui.labelFormatQuick.value = normalized;
         }
-        const orientationLabel = orientation === 'vertical' ? 'Vertical' : 'Horizontal';
-        return browserLocal
-            ? `${formatLabel} · ${orientationLabel} · Navegador`
-            : `${formatLabel} · ${orientationLabel}`;
+        if (labelPrint.formatSelect instanceof HTMLSelectElement) {
+            labelPrint.formatSelect.value = normalized;
+        }
+    };
+
+    const updateSelectedLabelTemplate = (value) => {
+        const normalized = normalizeLabelTemplateKey(value);
+        state.labelPrinting.selectedTemplateKey = normalized;
+        state.labelPrinting.selectionInitialized = true;
+        syncLabelFormatInputs(normalized);
+        return normalized;
+    };
+
+    const resolveCurrentLabelTemplateLabel = (statusData = null) => {
+        const templateKey = statusData ? resolveTemplateKeyFromStatus(statusData) : getSelectedLabelTemplateKey();
+        return resolveLabelTemplateSelection(templateKey).label;
+    };
+
+    const buildLabelStatusUrl = (templateKey = null) => {
+        const baseUrl = String(urls.labelStatus || '').trim();
+        if (!baseUrl) {
+            return '';
+        }
+
+        const normalized = normalizeLabelTemplateKey(templateKey || getSelectedLabelTemplateKey());
+        const selection = resolveLabelTemplateSelection(normalized);
+        const params = new URLSearchParams();
+        params.set('formato', selection.format);
+        params.set('template_key', selection.value);
+        if (selection.orientation) {
+            params.set('thermal_orientation', selection.orientation);
+        }
+
+        return `${baseUrl}?${params.toString()}`;
+    };
+
+    const setLabelPreviewStatus = (message) => {
+        if (!(labelPreview.status instanceof HTMLElement)) return;
+        labelPreview.status.textContent = String(message || '');
+    };
+
+    const syncLabelPreviewControls = () => {
+        const previewReady = Boolean(state.labelPrinting.previewReady);
+        const hasPayload = Boolean(state.labelPrinting.previewPayload);
+
+        if (labelPreview.print instanceof HTMLButtonElement) {
+            labelPreview.print.disabled = !previewReady;
+        }
+
+        if (labelPreview.download instanceof HTMLButtonElement) {
+            labelPreview.download.disabled = !previewReady || !hasPayload || !urls.labelPdf;
+        }
+    };
+
+    const setLabelPreviewLoading = (active, message = '') => {
+        const loading = Boolean(active);
+        if (labelPreview.loading instanceof HTMLElement) {
+            labelPreview.loading.setAttribute('aria-hidden', loading ? 'false' : 'true');
+            labelPreview.loading.parentElement?.classList.toggle('is-loading', loading);
+        }
+        if (labelPreview.loadingText instanceof HTMLElement && message) {
+            labelPreview.loadingText.textContent = String(message);
+        }
+    };
+
+    const resetLabelPreviewFrame = () => {
+        state.labelPrinting.previewReady = false;
+        state.labelPrinting.previewPayload = null;
+        syncLabelPreviewControls();
+        if (labelPreview.frame instanceof HTMLIFrameElement) {
+            labelPreview.frame.removeAttribute('src');
+            labelPreview.frame.srcdoc = '<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Vista previa</title></head><body></body></html>';
+        }
+        setLabelPreviewLoading(false);
+        setLabelPreviewStatus('Preparando vista previa...');
+    };
+
+    const waitForLabelPreviewAssets = async (frame) => {
+        if (!(frame instanceof HTMLIFrameElement)) {
+            return;
+        }
+
+        const printWindow = frame.contentWindow;
+        if (!printWindow || !frame.contentDocument) {
+            return;
+        }
+
+        await new Promise((resolve) => {
+            const complete = () => resolve();
+            if (printWindow.document?.readyState === 'complete') {
+                complete();
+                return;
+            }
+
+            let settled = false;
+            const done = () => {
+                if (settled) return;
+                settled = true;
+                complete();
+            };
+
+            printWindow.addEventListener('load', done, { once: true });
+            window.setTimeout(done, 1200);
+        });
+
+        const images = Array.from(printWindow.document?.images || []);
+        await Promise.all(images.map((image) => {
+            if (!(image instanceof printWindow.HTMLImageElement) || image.complete) {
+                return Promise.resolve();
+            }
+
+            return new Promise((resolve) => {
+                const done = () => resolve();
+                image.addEventListener('load', done, { once: true });
+                image.addEventListener('error', done, { once: true });
+                window.setTimeout(done, 1800);
+            });
+        }));
+
+        await new Promise((resolve) => window.setTimeout(resolve, 160));
+    };
+
+    const loadLabelPreviewFrame = async (html, { title = 'Vista previa A4' } = {}) => {
+        if (!(labelPreview.frame instanceof HTMLIFrameElement) || !labelPreviewModal) {
+            throw new Error('La vista previa embebida no esta disponible.');
+        }
+
+        if (labelPreview.title instanceof HTMLElement) {
+            labelPreview.title.textContent = String(title || 'Vista previa A4');
+        }
+
+        state.labelPrinting.previewReady = false;
+        syncLabelPreviewControls();
+        setLabelPreviewLoading(true, 'Cargando hoja A4...');
+        setLabelPreviewStatus('Cargando vista previa A4...');
+        labelPreviewModal.show();
+
+        await new Promise((resolve) => {
+            let settled = false;
+            const done = () => {
+                if (settled) return;
+                settled = true;
+                resolve();
+            };
+
+            labelPreview.frame.addEventListener('load', done, { once: true });
+            labelPreview.frame.srcdoc = String(html || '');
+            window.setTimeout(done, 1500);
+        });
+
+        await waitForLabelPreviewAssets(labelPreview.frame);
+        state.labelPrinting.previewReady = true;
+        syncLabelPreviewControls();
+        setLabelPreviewLoading(false);
+        setLabelPreviewStatus('Vista previa A4 lista para imprimir.');
+    };
+
+    const printEmbeddedLabelPreview = async () => {
+        if (!(labelPreview.frame instanceof HTMLIFrameElement)) {
+            throw new Error('La vista previa embebida no esta disponible.');
+        }
+
+        await waitForLabelPreviewAssets(labelPreview.frame);
+        const printWindow = labelPreview.frame.contentWindow;
+        if (!printWindow) {
+            throw new Error('No se pudo acceder a la vista previa para imprimir.');
+        }
+
+        printWindow.focus();
+        printWindow.print();
+    };
+
+    const downloadEmbeddedLabelPreviewPdf = async () => {
+        if (!urls.labelPdf) {
+            throw new Error('La descarga PDF no esta disponible para este modulo.');
+        }
+        const payload = state.labelPrinting.previewPayload;
+        if (!payload || typeof payload !== 'object') {
+            throw new Error('No hay una vista previa A4 lista para descargar.');
+        }
+
+        const response = await fetch(urls.labelPdf, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/pdf',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(String(data?.message || 'No se pudo generar el PDF de etiquetas.'));
+        }
+
+        const blob = await response.blob();
+        const href = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = href;
+        anchor.download = `etiquetas-a4-${Date.now()}.pdf`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(href);
+    };
+
+    const resolveLabelOutputText = (statusData) => {
+        const templateKey = resolveTemplateKeyFromStatus(statusData);
+        const templateLabel = resolveLabelTemplateSelection(templateKey).label;
+        return templateKey === 'a4' ? `${templateLabel} · Navegador` : templateLabel;
     };
 
     const canUseLabelPrinting = (statusData) => {
         if (!statusData || typeof statusData !== 'object') {
             return false;
         }
-        if (statusData.requires_thermal) {
-            return Boolean(statusData.can_print || statusData.requires_client);
+        if (String(statusData?.format || 'a4').trim().toLowerCase() === 'a4') {
+            return true;
         }
-        return true;
+        return Boolean(statusData.can_print);
     };
 
     const syncDirectLabelButtons = () => {
         const statusData = state.labelPrinting.status;
         const canPrint = canUseLabelPrinting(statusData);
         const unavailableMessage = String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.');
+        const output = resolveCurrentLabelTemplateLabel(statusData);
 
         root.querySelectorAll('.js-product-label-direct').forEach((node) => {
             if (!(node instanceof HTMLButtonElement)) return;
@@ -1108,7 +1384,7 @@ const initProductosModule = (scope = document) => {
             const disabled = !isActive || !canPrint;
             const label = !isActive
                 ? 'Etiqueta no disponible para productos inactivos'
-                : (canPrint ? 'Imprimir etiqueta' : unavailableMessage);
+                : (canPrint ? `Imprimir etiqueta en ${output}` : unavailableMessage);
 
             node.disabled = disabled;
             node.setAttribute('title', label);
@@ -1120,13 +1396,21 @@ const initProductosModule = (scope = document) => {
         if (!(ui.labelsOpen instanceof HTMLButtonElement)) return;
         const statusData = state.labelPrinting.status;
         const canPrint = canUseLabelPrinting(statusData);
+        const canInspect = Boolean(labelModal && urls.labelStatus);
+        const output = resolveCurrentLabelTemplateLabel(statusData);
         const baseTitle = statusData?.requires_thermal
-            ? (canPrint ? 'Imprimir etiquetas' : String(statusData?.message || 'Impresora termica no disponible'))
-            : 'Imprimir etiquetas';
+            ? (canPrint ? `Imprimir etiquetas en ${output}` : String(statusData?.message || 'Impresora termica no disponible'))
+            : `Imprimir etiquetas en ${output}`;
         ui.labelsOpen.classList.toggle('is-active', canPrint);
-        ui.labelsOpen.disabled = !canPrint;
-        ui.labelsOpen.setAttribute('title', baseTitle);
-        ui.labelsOpen.setAttribute('aria-label', baseTitle);
+        ui.labelsOpen.disabled = !canInspect;
+        ui.labelsOpen.setAttribute(
+            'title',
+            canPrint ? baseTitle : `${baseTitle} Abre el diagnostico de etiquetas para revisar el motivo.`
+        );
+        ui.labelsOpen.setAttribute(
+            'aria-label',
+            canPrint ? baseTitle : 'Abrir diagnostico de impresion de etiquetas'
+        );
         syncDirectLabelButtons();
     };
 
@@ -1140,6 +1424,88 @@ const initProductosModule = (scope = document) => {
         if (mode === 'success') {
             labelPrint.status.classList.add('is-success');
         }
+    };
+
+    const labelDebugBool = (value) => (value ? 'si' : 'no');
+
+    const resolveLabelDebugResolution = (debug) => {
+        const source = String(debug?.resolution_source || '').trim();
+        if (source === 'request_token') {
+            return 'equipo detectado con el token actual';
+        }
+        if (source === 'recovered_permanent_device') {
+            return 'equipo recuperado automaticamente para este dominio';
+        }
+
+        const reason = String(debug?.recovery_reason || '').trim();
+        if (reason === 'missing_authenticated_user') {
+            return 'no hay usuario autenticado para recuperar el equipo';
+        }
+        if (Boolean(debug?.recovery_attempted)) {
+            return 'se intento recuperar el equipo, pero no hubo una coincidencia unica';
+        }
+
+        return 'sin equipo POS enlazado en este request';
+    };
+
+    const formatLabelTokenSources = (sources) => {
+        const safeSources = sources && typeof sources === 'object' ? sources : {};
+        return [
+            `header=${labelDebugBool(Boolean(safeSources.header))}`,
+            `input=${labelDebugBool(Boolean(safeSources.input))}`,
+            `query=${labelDebugBool(Boolean(safeSources.query))}`,
+            `session=${labelDebugBool(Boolean(safeSources.session))}`,
+            `cookie=${labelDebugBool(Boolean(safeSources.cookie))}`,
+        ].join(' · ');
+    };
+
+    const renderLabelPrintingDebug = () => {
+        if (!(labelPrint.debug instanceof HTMLElement)) return;
+        labelPrint.debug.hidden = true;
+        labelPrint.debug.textContent = '';
+        labelPrint.debug.innerHTML = '';
+    };
+
+    const cloneLabelPrintStatusForDebug = (statusData) => {
+        if (!statusData || typeof statusData !== 'object') {
+            return null;
+        }
+
+        try {
+            return JSON.parse(JSON.stringify(statusData));
+        } catch (error) {
+            return statusData;
+        }
+    };
+
+    const logLabelPrintingDebug = (statusData, errorMessage = '') => {
+        const snapshot = cloneLabelPrintStatusForDebug(statusData);
+        const debug = snapshot?.debug && typeof snapshot.debug === 'object' ? snapshot.debug : {};
+        const issues = Array.isArray(debug.issues) ? debug.issues : [];
+        const summary = {
+            can_print: Boolean(snapshot?.can_print),
+            print_mode: String(snapshot?.print_mode || 'unavailable'),
+            format: String(snapshot?.format || 'desconocido'),
+            requires_thermal: Boolean(snapshot?.requires_thermal),
+            requires_client: Boolean(snapshot?.requires_client),
+            message: String(snapshot?.message || errorMessage || ''),
+            resolution_source: String(debug.resolution_source || 'none'),
+            thermal_enabled: debug.thermal_enabled,
+            driver: debug.driver ?? null,
+            queue_name: debug.queue_name ?? null,
+            required_width_mm: debug.required_width_mm ?? null,
+            server_os_family: debug.server_os_family ?? null,
+            exec_enabled: debug.exec_enabled ?? null,
+            windows_script_exists: debug.windows_script_exists ?? null,
+            runtime_issue: debug.runtime_issue ?? null,
+        };
+
+        window.BIS_LAST_LABEL_STATUS = snapshot;
+        window.BIS_LAST_LABEL_DEBUG = {
+            summary,
+            debug,
+            issues,
+        };
     };
 
     const selectedLabelItemsPayload = () => {
@@ -1169,7 +1535,11 @@ const initProductosModule = (scope = document) => {
             labelPrint.resultsCount.textContent = String(totalResults);
         }
         if (labelPrint.format instanceof HTMLElement) {
-            labelPrint.format.textContent = resolveLabelOutputText(state.labelPrinting.status);
+            const currentTemplateKey = getSelectedLabelTemplateKey();
+            const statusTemplateKey = state.labelPrinting.status ? resolveTemplateKeyFromStatus(state.labelPrinting.status) : null;
+            labelPrint.format.textContent = state.labelPrinting.status && statusTemplateKey === currentTemplateKey
+                ? resolveLabelOutputText(state.labelPrinting.status)
+                : resolveCurrentLabelTemplateLabel();
         }
         if (labelPrint.print instanceof HTMLButtonElement) {
             labelPrint.print.disabled = selectedCount <= 0 || !canUseLabelPrinting(state.labelPrinting.status);
@@ -1195,6 +1565,33 @@ const initProductosModule = (scope = document) => {
     };
 
     const isLabelProductSelected = (productId) => state.labelPrinting.selected.has(Number(productId || 0));
+
+    const activateLabelQuantityEditing = (input) => {
+        if (!(input instanceof HTMLInputElement)) {
+            return;
+        }
+
+        const id = Number(input.dataset.id || 0);
+        if (id <= 0) {
+            return;
+        }
+
+        if (!state.labelPrinting.selected.has(id)) {
+            state.labelPrinting.selected.set(id, sanitizeLabelQuantity(input.value, 1));
+            syncLabelPrintRowStates();
+            syncLabelPrintSummary();
+        }
+
+        window.requestAnimationFrame(() => {
+            const liveInput = resolveLabelQuantityInput(id);
+            if (!(liveInput instanceof HTMLInputElement)) {
+                return;
+            }
+            liveInput.disabled = false;
+            liveInput.focus({ preventScroll: true });
+            liveInput.select?.();
+        });
+    };
 
     const toggleLabelProductSelection = (productId, nextState = null) => {
         const id = Number(productId || 0);
@@ -1298,7 +1695,7 @@ const initProductosModule = (scope = document) => {
                 </div>
                 <div class="product-label-mobile-controls">
                     <label class="form-label mb-1">Etiquetas</label>
-                    <input type="number" min="1" max="500" step="1" class="form-control form-control-sm js-product-label-qty" data-id="${rowId}" value="${quantity}" ${selected ? '' : 'disabled'}>
+                    <input type="number" min="1" max="500" step="1" inputmode="numeric" pattern="[0-9]*" class="form-control form-control-sm js-product-label-qty" data-id="${rowId}" value="${quantity}" ${selected ? '' : 'disabled'}>
                 </div>
             </article>
         `;
@@ -1329,7 +1726,7 @@ const initProductosModule = (scope = document) => {
                 <td>${e(row.moneda || 'VES')} ${e(row.precio_label || '0,00')}</td>
                 <td>${row.precio_ves_label ? `VES ${e(row.precio_ves_label)}` : 'N/D'}</td>
                 <td class="text-center">
-                    <input type="number" min="1" max="500" step="1" class="form-control form-control-sm js-product-label-qty" data-id="${rowId}" value="${quantity}" ${selected ? '' : 'disabled'}>
+                    <input type="number" min="1" max="500" step="1" inputmode="numeric" pattern="[0-9]*" class="form-control form-control-sm js-product-label-qty" data-id="${rowId}" value="${quantity}" ${selected ? '' : 'disabled'}>
                 </td>
             </tr>
         `;
@@ -1357,7 +1754,7 @@ const initProductosModule = (scope = document) => {
         }
     };
 
-    const refreshLabelPrintingStatus = async ({ silent = false } = {}) => {
+    const refreshLabelPrintingStatus = async ({ silent = false, templateKey = null } = {}) => {
         if (!urls.labelStatus) {
             return null;
         }
@@ -1367,10 +1764,16 @@ const initProductosModule = (scope = document) => {
         }
 
         try {
-            const payload = await fetchJson(urls.labelStatus);
+            const statusUrl = state.labelPrinting.selectionInitialized || templateKey
+                ? buildLabelStatusUrl(templateKey || getSelectedLabelTemplateKey())
+                : String(urls.labelStatus || '');
+            const payload = await fetchJson(statusUrl);
             const statusData = payload?.data || null;
             state.labelPrinting.status = statusData;
             state.labelPrinting.config = statusData?.config || null;
+            updateSelectedLabelTemplate(resolveTemplateKeyFromStatus(statusData));
+            renderLabelPrintingDebug(statusData);
+            logLabelPrintingDebug(statusData);
             updateLabelToolbarButtonState();
             updateLabelStatusMessage(
                 String(statusData?.message || 'Estado de impresion actualizado.'),
@@ -1381,9 +1784,12 @@ const initProductosModule = (scope = document) => {
         } catch (error) {
             state.labelPrinting.status = null;
             state.labelPrinting.config = null;
+            const message = error instanceof Error ? error.message : 'No se pudo validar la impresion de etiquetas.';
+            renderLabelPrintingDebug(null, message);
+            logLabelPrintingDebug(null, message);
             updateLabelToolbarButtonState();
             updateLabelStatusMessage(
-                error instanceof Error ? error.message : 'No se pudo validar la impresion de etiquetas.',
+                message,
                 'error'
             );
             return null;
@@ -1402,6 +1808,9 @@ const initProductosModule = (scope = document) => {
             params.set('per_page', '16');
             if (state.labelPrinting.search) {
                 params.set('q', state.labelPrinting.search);
+            }
+            if (state.labelPrinting.categoryFilter) {
+                params.set('categoria_id', state.labelPrinting.categoryFilter);
             }
 
             const payload = await fetchJson(`${urls.labelProducts}?${params.toString()}`);
@@ -1440,8 +1849,12 @@ const initProductosModule = (scope = document) => {
         state.labelPrinting.meta = {};
         state.labelPrinting.page = 1;
         state.labelPrinting.search = '';
+        state.labelPrinting.categoryFilter = '';
         if (labelPrint.search instanceof HTMLInputElement) {
             labelPrint.search.value = '';
+        }
+        if (labelPrint.searchCategory instanceof HTMLSelectElement) {
+            labelPrint.searchCategory.value = '';
         }
         if (labelPrint.pageCheck instanceof HTMLInputElement) {
             labelPrint.pageCheck.checked = false;
@@ -1471,6 +1884,9 @@ const initProductosModule = (scope = document) => {
             if (state.labelPrinting.search) {
                 params.set('q', state.labelPrinting.search);
             }
+            if (state.labelPrinting.categoryFilter) {
+                params.set('categoria_id', state.labelPrinting.categoryFilter);
+            }
 
             const payload = await fetchJson(`${urls.labelProducts}?${params.toString()}`);
             const rows = Array.isArray(payload?.rows) ? payload.rows : [];
@@ -1488,37 +1904,45 @@ const initProductosModule = (scope = document) => {
         }
     };
 
-    const openBrowserLabelPrint = async (payload) => {
-        const requestedFormat = String(payload?.formato || 'a4').trim().toLowerCase();
-        const shouldPrintImmediately = requestedFormat === 'a4' && !Boolean(payload?.browser_print);
-        const response = await fetch(urls.labelPrint, {
-            method: 'POST',
-            headers: {
-                Accept: 'text/html',
-                'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': csrfToken,
-                'X-Requested-With': 'XMLHttpRequest',
-            },
-            body: JSON.stringify(payload),
-        });
-
-        if (!response.ok) {
-            const data = await response.json().catch(() => ({}));
-            throw new Error(String(data?.message || 'No se pudo generar la impresion de etiquetas.'));
+    const openBrowserLabelPrint = async (payload, { previewTitle = 'Vista previa A4' } = {}) => {
+        state.labelPrinting.previewPayload = payload && typeof payload === 'object'
+            ? JSON.parse(JSON.stringify(payload))
+            : null;
+        state.labelPrinting.previewReady = false;
+        syncLabelPreviewControls();
+        if (labelPreview.title instanceof HTMLElement) {
+            labelPreview.title.textContent = String(previewTitle || 'Vista previa A4');
         }
+        setLabelPreviewStatus('Generando vista previa A4...');
+        setLabelPreviewLoading(true, 'Generando vista previa A4...');
+        labelPreviewModal?.show();
 
-        const html = await response.text();
-        const printWindow = window.open('', '_blank', 'noopener,noreferrer,width=960,height=760');
-        if (!printWindow) {
-            throw new Error('El navegador bloqueo la ventana de impresion. Permite popups para continuar.');
-        }
+        try {
+            const response = await fetch(urls.labelPrint, {
+                method: 'POST',
+                headers: {
+                    Accept: 'text/html',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify(payload),
+            });
 
-        printWindow.document.open();
-        printWindow.document.write(html);
-        printWindow.document.close();
-        printWindow.focus();
-        if (shouldPrintImmediately) {
-            printWindow.print();
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                throw new Error(String(data?.message || 'No se pudo generar la impresion de etiquetas.'));
+            }
+
+            const html = await response.text();
+            await loadLabelPreviewFrame(html, { title: previewTitle });
+        } catch (error) {
+            setLabelPreviewLoading(false);
+            syncLabelPreviewControls();
+            if (error instanceof Error) {
+                setLabelPreviewStatus(error.message);
+            }
+            throw error;
         }
     };
 
@@ -1572,7 +1996,10 @@ const initProductosModule = (scope = document) => {
             labelPrint.print.disabled = true;
         }
 
-        const statusData = await refreshLabelPrintingStatus({ silent: true });
+        const statusData = await refreshLabelPrintingStatus({
+            silent: true,
+            templateKey: options?.templateKey || getSelectedLabelTemplateKey(),
+        });
         if (!canUseLabelPrinting(statusData)) {
             notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
             updateLabelStatusMessage(String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'), 'error');
@@ -1587,19 +2014,10 @@ const initProductosModule = (scope = document) => {
         };
 
         if (String(statusData?.format || 'a4') === 'a4') {
-            await openBrowserLabelPrint(payload);
-            notify('success', 'Vista A4 generada para imprimir etiquetas.');
-            syncLabelPrintSummary();
-            return;
-        }
-
-        if (Boolean(statusData?.requires_client)) {
-            await openBrowserLabelPrint({
-                ...payload,
-                browser_print: true,
-                autoprint: true,
+            await openBrowserLabelPrint(payload, {
+                previewTitle: String(options?.previewTitle || 'Vista previa A4 de etiquetas'),
             });
-            notify('success', 'Vista termica abierta para imprimir etiquetas localmente.');
+            notify('success', 'Vista A4 cargada en el visor de etiquetas.');
             syncLabelPrintSummary();
             return;
         }
@@ -1611,17 +2029,18 @@ const initProductosModule = (scope = document) => {
 
     const openLabelModal = async () => {
         if (!labelModal) return;
-        const statusData = await refreshLabelPrintingStatus();
-        if (!canUseLabelPrinting(statusData)) {
-            notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
-            return;
-        }
-
         resetLabelPrintingState();
-        await loadLabelProducts();
+        syncLabelFormatInputs(getSelectedLabelTemplateKey());
         syncSearchScannerAvailability();
         syncLabelFullscreenButton();
         labelModal.show();
+
+        const statusData = await refreshLabelPrintingStatus();
+        if (!canUseLabelPrinting(statusData)) {
+            notify('warning', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
+        }
+
+        await loadLabelProducts();
     };
 
     const printSingleLabel = async (productId) => {
@@ -1636,26 +2055,34 @@ const initProductosModule = (scope = document) => {
             return;
         }
 
-        const statusData = await refreshLabelPrintingStatus({ silent: true });
-        if (!canUseLabelPrinting(statusData)) {
-            notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
-            return;
-        }
-
-        const output = resolveLabelOutputText(statusData);
-        const priceMode = await chooseLabelPriceMode({
-            title: 'Imprimir etiqueta',
-            text: `Se imprimira una etiqueta para ${String(row.nombre || 'el producto')} usando la plantilla ${output}. Elige como se mostrara el precio.`,
-            defaultMode: statusData?.config?.contenido?.precio_modo || 'moneda_registrada',
-            productCurrency: row.moneda || '',
-            confirmButtonText: 'Imprimir',
-        });
-        if (!priceMode) {
-            return;
-        }
-
         try {
-            await executeLabelPrint([{ producto_id: id, cantidad: 1 }], { priceMode });
+            const requestedTemplateKey = getSelectedLabelTemplateKey();
+            const statusData = await refreshLabelPrintingStatus({
+                silent: true,
+                templateKey: requestedTemplateKey,
+            });
+            if (!canUseLabelPrinting(statusData)) {
+                notify('error', String(statusData?.message || 'La impresion de etiquetas no esta disponible para este equipo.'));
+                return;
+            }
+
+            const output = resolveLabelOutputText(statusData);
+            const priceMode = await chooseLabelPriceMode({
+                title: 'Imprimir etiqueta',
+                text: `Se imprimira una etiqueta para ${String(row.nombre || 'el producto')} en formato ${output}. Elige como se mostrara el precio.`,
+                defaultMode: statusData?.config?.contenido?.precio_modo || 'moneda_registrada',
+                productCurrency: row.moneda || '',
+                confirmButtonText: 'Imprimir',
+            });
+            if (!priceMode) {
+                return;
+            }
+
+            await executeLabelPrint([{ producto_id: id, cantidad: 1 }], {
+                priceMode,
+                templateKey: requestedTemplateKey,
+                previewTitle: `Vista previa A4 · ${String(row.nombre || 'Etiqueta')}`,
+            });
         } catch (error) {
             notify('error', error instanceof Error ? error.message : 'No se pudo imprimir la etiqueta del producto.');
         }
@@ -1668,20 +2095,30 @@ const initProductosModule = (scope = document) => {
             return;
         }
 
-        const totalLabels = items.reduce((sum, item) => sum + Math.max(1, Math.round(Number(item?.cantidad || 1))), 0);
-        const priceMode = await chooseLabelPriceMode({
-            title: 'Imprimir etiquetas',
-            text: `Se imprimiran ${totalLabels} etiquetas para ${items.length} productos. Elige como se mostrara el precio.`,
-            defaultMode: state.labelPrinting.status?.config?.contenido?.precio_modo || 'moneda_registrada',
-            confirmButtonText: 'Imprimir',
-        });
-        if (!priceMode) {
-            return;
-        }
-
         try {
-            await executeLabelPrint(items, { priceMode });
-            labelModal?.hide();
+            const requestedTemplateKey = getSelectedLabelTemplateKey();
+            const totalLabels = items.reduce((sum, item) => sum + Math.max(1, Math.round(Number(item?.cantidad || 1))), 0);
+            const output = state.labelPrinting.status
+                ? resolveLabelOutputText(state.labelPrinting.status)
+                : resolveCurrentLabelTemplateLabel();
+            const priceMode = await chooseLabelPriceMode({
+                title: 'Imprimir etiquetas',
+                text: `Se imprimiran ${totalLabels} etiquetas para ${items.length} productos en formato ${output}. Elige como se mostrara el precio.`,
+                defaultMode: state.labelPrinting.status?.config?.contenido?.precio_modo || 'moneda_registrada',
+                confirmButtonText: 'Imprimir',
+            });
+            if (!priceMode) {
+                return;
+            }
+
+            await executeLabelPrint(items, {
+                priceMode,
+                templateKey: requestedTemplateKey,
+                previewTitle: `Vista previa A4 · ${totalLabels} etiquetas`,
+            });
+            if (requestedTemplateKey !== 'a4') {
+                labelModal?.hide();
+            }
         } catch (error) {
             syncLabelPrintSummary();
             notify('error', error instanceof Error ? error.message : 'No se pudieron imprimir las etiquetas seleccionadas.');
@@ -2109,6 +2546,7 @@ const initProductosModule = (scope = document) => {
             tasasVes: payload?.tasas_ves && typeof payload.tasas_ves === 'object' ? payload.tasas_ves : {},
         };
 
+        syncCategoryFilterOptions();
         fillSelectOptions(form.categoria, state.options.categorias, null, 'Sin categoria');
         fillSelectOptions(form.impuesto, state.options.impuestos, null, 'Sin impuesto');
         fillUnitOptions('UND');
@@ -3264,9 +3702,25 @@ const initProductosModule = (scope = document) => {
             });
         }
 
+        if (ui.searchCategory instanceof HTMLSelectElement) {
+            ui.searchCategory.addEventListener('change', () => {
+                state.categoryFilter = normalizeProductCategoryFilter(ui.searchCategory.value);
+                state.page = 1;
+                loadProducts();
+            });
+        }
+
         if (ui.refresh instanceof HTMLButtonElement) {
             ui.refresh.addEventListener('click', () => {
                 loadProducts();
+            });
+        }
+
+        if (ui.labelFormatQuick instanceof HTMLSelectElement) {
+            ui.labelFormatQuick.addEventListener('change', () => {
+                const nextTemplate = updateSelectedLabelTemplate(ui.labelFormatQuick.value);
+                syncLabelPrintSummary();
+                void refreshLabelPrintingStatus({ silent: true, templateKey: nextTemplate });
             });
         }
 
@@ -3646,9 +4100,25 @@ const initProductosModule = (scope = document) => {
             });
         }
 
+        if (labelPrint.searchCategory instanceof HTMLSelectElement) {
+            labelPrint.searchCategory.addEventListener('change', () => {
+                state.labelPrinting.categoryFilter = normalizeProductCategoryFilter(labelPrint.searchCategory.value);
+                state.labelPrinting.page = 1;
+                loadLabelProducts();
+            });
+        }
+
         if (labelPrint.refresh instanceof HTMLButtonElement) {
             labelPrint.refresh.addEventListener('click', () => {
                 loadLabelProducts();
+            });
+        }
+
+        if (labelPrint.formatSelect instanceof HTMLSelectElement) {
+            labelPrint.formatSelect.addEventListener('change', () => {
+                const nextTemplate = updateSelectedLabelTemplate(labelPrint.formatSelect.value);
+                syncLabelPrintSummary();
+                void refreshLabelPrintingStatus({ silent: true, templateKey: nextTemplate });
             });
         }
 
@@ -3712,6 +4182,32 @@ const initProductosModule = (scope = document) => {
         }
 
         if (labelModalEl instanceof HTMLElement) {
+            const stopLabelQtyInteraction = (event) => {
+                const target = event.target instanceof HTMLElement ? event.target.closest('.js-product-label-qty') : null;
+                if (!(target instanceof HTMLInputElement)) {
+                    return;
+                }
+
+                event.stopPropagation();
+                if (target.disabled) {
+                    event.preventDefault();
+                    activateLabelQuantityEditing(target);
+                }
+            };
+
+            labelModalEl.addEventListener('pointerdown', stopLabelQtyInteraction);
+            labelModalEl.addEventListener('touchstart', stopLabelQtyInteraction, { passive: false });
+            labelModalEl.addEventListener('focusin', (event) => {
+                const target = event.target instanceof HTMLElement ? event.target.closest('.js-product-label-qty') : null;
+                if (!(target instanceof HTMLInputElement)) {
+                    return;
+                }
+
+                if (target.disabled) {
+                    activateLabelQuantityEditing(target);
+                }
+            });
+
             labelModalEl.addEventListener('change', (event) => {
                 const target = event.target instanceof HTMLElement ? event.target : null;
                 if (!target) return;
@@ -3730,6 +4226,21 @@ const initProductosModule = (scope = document) => {
                     syncLabelPrintRowStates();
                     syncLabelPrintSummary();
                 }
+            });
+            labelModalEl.addEventListener('input', (event) => {
+                const target = event.target instanceof HTMLElement ? event.target : null;
+                if (!(target instanceof HTMLInputElement) || !target.classList.contains('js-product-label-qty')) {
+                    return;
+                }
+
+                event.stopPropagation();
+                const id = Number(target.dataset.id || 0);
+                if (id <= 0 || !state.labelPrinting.selected.has(id)) {
+                    return;
+                }
+
+                state.labelPrinting.selected.set(id, sanitizeLabelQuantity(target.value, state.labelPrinting.selected.get(id) || 1));
+                syncLabelPrintSummary();
             });
 
             labelModalEl.addEventListener('click', (event) => {
@@ -3761,9 +4272,48 @@ const initProductosModule = (scope = document) => {
             });
         }
 
+        if (labelPreviewModalEl instanceof HTMLElement) {
+            labelPreviewModalEl.addEventListener('hidden.bs.modal', () => {
+                resetLabelPreviewFrame();
+            });
+        }
+
         if (labelPrint.print instanceof HTMLButtonElement) {
             labelPrint.print.addEventListener('click', () => {
                 printSelectedLabelProducts();
+            });
+        }
+
+        if (labelPreview.print instanceof HTMLButtonElement) {
+            labelPreview.print.addEventListener('click', async () => {
+                try {
+                    labelPreview.print.disabled = true;
+                    setLabelPreviewStatus('Enviando vista previa al dialogo de impresion...');
+                    await printEmbeddedLabelPreview();
+                    setLabelPreviewStatus('Vista previa A4 lista para imprimir.');
+                } catch (error) {
+                    setLabelPreviewStatus('No se pudo imprimir la vista previa.');
+                    notify('error', error instanceof Error ? error.message : 'No se pudo imprimir la vista previa A4.');
+                } finally {
+                    syncLabelPreviewControls();
+                }
+            });
+        }
+
+        if (labelPreview.download instanceof HTMLButtonElement) {
+            labelPreview.download.addEventListener('click', async () => {
+                try {
+                    labelPreview.download.disabled = true;
+                    setLabelPreviewStatus('Preparando descarga PDF...');
+                    await downloadEmbeddedLabelPreviewPdf();
+                    setLabelPreviewStatus('Vista previa A4 lista para imprimir.');
+                    notify('success', 'PDF de etiquetas descargado correctamente.');
+                } catch (error) {
+                    setLabelPreviewStatus('No se pudo descargar el PDF.');
+                    notify('error', error instanceof Error ? error.message : 'No se pudo descargar el PDF de etiquetas.');
+                } finally {
+                    syncLabelPreviewControls();
+                }
             });
         }
 
@@ -3826,6 +4376,7 @@ const initProductosModule = (scope = document) => {
     syncSearchScannerAvailability();
     syncProductSelectionState();
     bindEvents();
+    loadOptions(0).catch(() => {});
     refreshLabelPrintingStatus({ silent: true });
     loadProducts();
 };

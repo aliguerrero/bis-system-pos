@@ -24,6 +24,7 @@
     data-deactivate-url-template="{{ route('productos.deactivate', ['producto' => '__id__']) }}"
     data-label-products-url="{{ route('inventario.etiquetas.products') }}"
     data-label-print-url="{{ route('inventario.etiquetas.print') }}"
+    data-label-pdf-url="{{ route('inventario.etiquetas.pdf') }}"
     data-label-status-url="{{ route('inventario.etiquetas.status') }}"
     data-default-image-url="{{ asset('assets/images/products/default.svg') }}"
     data-app-base-url="{{ rtrim(url('/'), '/') }}"
@@ -36,6 +37,21 @@
                     <strong>Productos</strong>
                 </div>
                 <div class="ventas-toolbar-action-cluster products-toolbar-actions" role="group" aria-label="Acciones de productos">
+                    <div class="product-label-format-picker product-label-format-picker--toolbar">
+                        <label for="productsLabelQuickFormat" class="visually-hidden">Formato de impresion de etiquetas</label>
+                        <select
+                            id="productsLabelQuickFormat"
+                            class="form-select form-select-sm js-products-label-format"
+                            title="Formato de impresion de etiquetas"
+                            aria-label="Formato de impresion de etiquetas"
+                        >
+                            <option value="a4">A4</option>
+                            <option value="thermal_58_vertical">58 V</option>
+                            <option value="thermal_58_horizontal">58 H</option>
+                            <option value="thermal_80_vertical">80 V</option>
+                            <option value="thermal_80_horizontal">80 H</option>
+                        </select>
+                    </div>
                     <button
                         type="button"
                         class="btn page-btn-soft btn-icon-only js-products-refresh"
@@ -108,22 +124,29 @@
             </summary>
             <div class="ventas-control-disclosure-body">
                 <div class="products-search-shell">
-                    <input
-                        type="search"
-                        class="form-control products-search js-products-search"
-                        placeholder="Buscar por SKU, nombre o categoria..."
-                        maxlength="120"
-                    >
-                    <button
-                        type="button"
-                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-products-search-scanner"
-                        title="Escanear para buscar producto"
-                        aria-label="Escanear para buscar producto"
-                        aria-hidden="true"
-                        disabled
-                    >
-                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                    </button>
+                    <div class="products-search-row">
+                        <div class="products-search-input-wrap">
+                            <input
+                                type="search"
+                                class="form-control products-search js-products-search"
+                                placeholder="Buscar por SKU, nombre o categoria..."
+                                maxlength="120"
+                            >
+                            <button
+                                type="button"
+                                class="btn page-btn-soft btn-icon-only products-search-scan-btn js-products-search-scanner"
+                                title="Escanear para buscar producto"
+                                aria-label="Escanear para buscar producto"
+                                aria-hidden="true"
+                                disabled
+                            >
+                                <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <select class="form-select products-search-type js-products-category-filter" aria-label="Filtrar productos por categoria">
+                            <option value="">Todas las categorias</option>
+                        </select>
+                    </div>
                 </div>
             </div>
         </details>
@@ -529,6 +552,21 @@
                                 <strong>Etiquetas</strong>
                             </div>
                             <div class="ventas-toolbar-action-cluster products-toolbar-actions product-label-toolbar-actions" role="group" aria-label="Acciones de impresion de etiquetas">
+                                <div class="product-label-format-picker product-label-format-picker--modal">
+                                    <label for="productoEtiquetasFormato" class="product-label-format-picker__label">Formato</label>
+                                    <select
+                                        id="productoEtiquetasFormato"
+                                        class="form-select form-select-sm js-product-label-format-select"
+                                        title="Formato de impresion"
+                                        aria-label="Formato de impresion"
+                                    >
+                                        <option value="a4">A4</option>
+                                        <option value="thermal_58_vertical">58 V</option>
+                                        <option value="thermal_58_horizontal">58 H</option>
+                                        <option value="thermal_80_vertical">80 V</option>
+                                        <option value="thermal_80_horizontal">80 H</option>
+                                    </select>
+                                </div>
                                 <button
                                     type="button"
                                     class="btn page-btn-soft btn-icon-only product-label-action-refresh js-product-label-refresh"
@@ -589,22 +627,29 @@
                         </summary>
                         <div class="ventas-control-disclosure-body">
                             <div class="products-search-shell product-label-search-shell">
-                                <input
-                                    type="search"
-                                    class="form-control products-search js-product-label-search"
-                                    placeholder="Buscar producto por SKU o nombre..."
-                                    maxlength="120"
-                                >
-                                <button
-                                    type="button"
-                                    class="btn page-btn-soft btn-icon-only products-search-scan-btn js-product-label-search-scanner"
-                                    title="Escanear para buscar etiqueta"
-                                    aria-label="Escanear para buscar etiqueta"
-                                    aria-hidden="true"
-                                    disabled
-                                >
-                                    <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                                </button>
+                                <div class="products-search-row">
+                                    <div class="products-search-input-wrap">
+                                        <input
+                                            type="search"
+                                            class="form-control products-search js-product-label-search"
+                                            placeholder="Buscar producto por SKU o nombre..."
+                                            maxlength="120"
+                                        >
+                                        <button
+                                            type="button"
+                                            class="btn page-btn-soft btn-icon-only products-search-scan-btn js-product-label-search-scanner"
+                                            title="Escanear para buscar etiqueta"
+                                            aria-label="Escanear para buscar etiqueta"
+                                            aria-hidden="true"
+                                            disabled
+                                        >
+                                            <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <select class="form-select products-search-type js-product-label-category-filter" aria-label="Filtrar etiquetas por categoria del producto">
+                                        <option value="">Todas las categorias</option>
+                                    </select>
+                                </div>
                             </div>
                         </div>
                     </details>
@@ -618,6 +663,7 @@
                             <div class="product-label-status js-product-label-status">
                                 Verificando disponibilidad de impresion...
                             </div>
+                            <div class="small text-muted mt-2 js-product-label-debug" hidden></div>
 
                             <div class="products-inline-kpis product-label-summary" aria-label="Resumen de impresion de etiquetas">
                                 <article class="products-inline-kpi">
@@ -673,6 +719,65 @@
             <div class="modal-footer product-label-modal-footer">
                 <button type="button" class="btn page-btn-soft btn-icon-only" data-bs-dismiss="modal" title="Cerrar" aria-label="Cerrar">
                     <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade product-label-preview-shell" id="productoEtiquetasPreviewModal" tabindex="-1" aria-labelledby="productoEtiquetasPreviewModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-fullscreen-lg-down product-label-preview-dialog">
+        <div class="modal-content product-label-preview-modal">
+            <div class="modal-header product-label-preview-header">
+                <div>
+                    <p class="page-kicker mb-1">Productos</p>
+                    <h2 class="modal-title fs-5" id="productoEtiquetasPreviewModalLabel">Vista previa A4</h2>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body product-label-preview-body">
+                <div class="product-label-preview-status js-product-label-preview-status">
+                    Preparando vista previa...
+                </div>
+                <div class="product-label-preview-frame-wrap">
+                    <div class="product-label-preview-loading js-product-label-preview-loading" aria-hidden="true">
+                        <div class="product-label-preview-loading-card" role="status" aria-live="polite">
+                            <div class="spinner-border product-label-preview-loading-spinner" aria-hidden="true"></div>
+                            <strong class="js-product-label-preview-loading-text">Generando vista previa A4...</strong>
+                            <div class="product-label-preview-loading-bar" aria-hidden="true">
+                                <span></span>
+                            </div>
+                        </div>
+                    </div>
+                    <iframe
+                        class="product-label-preview-frame js-product-label-preview-frame"
+                        title="Vista previa de etiquetas A4"
+                    ></iframe>
+                </div>
+            </div>
+            <div class="modal-footer product-label-preview-footer">
+                <button
+                    type="button"
+                    class="btn page-btn-soft"
+                    data-bs-dismiss="modal"
+                >
+                    Cerrar
+                </button>
+                <button
+                    type="button"
+                    class="btn page-btn-soft js-product-label-preview-download"
+                    disabled
+                >
+                    <i class="bi bi-file-earmark-arrow-down" aria-hidden="true"></i>
+                    <span>Descargar PDF</span>
+                </button>
+                <button
+                    type="button"
+                    class="btn page-btn-primary js-product-label-preview-print"
+                    disabled
+                >
+                    <i class="bi bi-printer-fill" aria-hidden="true"></i>
+                    <span>Imprimir</span>
                 </button>
             </div>
         </div>

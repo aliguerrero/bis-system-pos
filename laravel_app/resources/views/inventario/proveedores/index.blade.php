@@ -67,22 +67,24 @@
             </summary>
             <div class="ventas-control-disclosure-body">
                 <div class="products-search-shell">
-                    <input
-                        type="search"
-                        class="form-control products-search js-proveedor-search"
-                        placeholder="Buscar por RIF, razon social, categoria o contacto..."
-                        maxlength="120"
-                    >
-                    <button
-                        type="button"
-                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-proveedor-search-scanner"
-                        title="Escanear para buscar proveedor"
-                        aria-label="Escanear para buscar proveedor"
-                        aria-hidden="true"
-                        disabled
-                    >
-                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                    </button>
+                    <div class="products-search-input-wrap">
+                        <input
+                            type="search"
+                            class="form-control products-search js-proveedor-search"
+                            placeholder="Buscar por RIF, razon social, categoria o contacto..."
+                            maxlength="120"
+                        >
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only products-search-scan-btn js-proveedor-search-scanner"
+                            title="Escanear para buscar proveedor"
+                            aria-label="Escanear para buscar proveedor"
+                            aria-hidden="true"
+                            disabled
+                        >
+                            <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
         </details>

@@ -150,6 +150,130 @@ function Connect-NetworkPrinter {
     }
 }
 
+function Resolve-ScalarInt {
+    param(
+        $Value,
+        [int] $Default = 0
+    )
+
+    if ($null -eq $Value) {
+        return $Default
+    }
+
+    if ($Value -is [System.Array]) {
+        if ($Value.Count -le 0) {
+            return $Default
+        }
+
+        return Resolve-ScalarInt -Value $Value[0] -Default $Default
+    }
+
+    try {
+        return [int] $Value
+    } catch {
+        return $Default
+    }
+}
+
+function New-Rectangle {
+    param(
+        [int] $X,
+        [int] $Y,
+        [int] $Width,
+        [int] $Height
+    )
+
+    $safeWidth = [Math]::Max(1, $Width)
+    $safeHeight = [Math]::Max(1, $Height)
+
+    return [System.Drawing.Rectangle]::FromLTRB(
+        $X,
+        $Y,
+        $X + $safeWidth,
+        $Y + $safeHeight
+    )
+}
+
+function Resolve-RectangleValue {
+    param(
+        $Value,
+        [int] $FallbackWidth,
+        [int] $FallbackHeight
+    )
+
+    if ($Value -is [System.Array]) {
+        foreach ($candidate in $Value) {
+            if ($candidate -is [System.Drawing.Rectangle]) {
+                return $candidate
+            }
+            if ($candidate -is [System.Drawing.RectangleF]) {
+                return [System.Drawing.Rectangle]::Round($candidate)
+            }
+        }
+
+        if ($Value.Count -gt 0) {
+            $Value = $Value[0]
+        }
+    }
+
+    if ($Value -is [System.Drawing.Rectangle]) {
+        return $Value
+    }
+
+    if ($Value -is [System.Drawing.RectangleF]) {
+        return [System.Drawing.Rectangle]::Round($Value)
+    }
+
+    return New-Rectangle -X 0 -Y 0 -Width $FallbackWidth -Height $FallbackHeight
+}
+
+function New-PaddedBitmap {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Drawing.Bitmap] $SourceBitmap,
+
+        [double] $PadMmLeft = 0.0,
+        [double] $PadMmRight = 0.0,
+        [double] $PadMmTop = 0.0,
+        [double] $PadMmBottom = 0.0
+    )
+
+    if ($null -eq $SourceBitmap) {
+        return $null
+    }
+
+    $dpiX = if ($SourceBitmap.HorizontalResolution -gt 0) { [double] $SourceBitmap.HorizontalResolution } else { 203.0 }
+    $dpiY = if ($SourceBitmap.VerticalResolution -gt 0) { [double] $SourceBitmap.VerticalResolution } else { 203.0 }
+    $padLeft = [Math]::Max(0, [int][Math]::Round(($PadMmLeft / 25.4) * $dpiX))
+    $padRight = [Math]::Max(0, [int][Math]::Round(($PadMmRight / 25.4) * $dpiX))
+    $padTop = [Math]::Max(0, [int][Math]::Round(($PadMmTop / 25.4) * $dpiY))
+    $padBottom = [Math]::Max(0, [int][Math]::Round(($PadMmBottom / 25.4) * $dpiY))
+
+    if ($padLeft -le 0 -and $padRight -le 0 -and $padTop -le 0 -and $padBottom -le 0) {
+        return $null
+    }
+
+    $targetWidth = [Math]::Max(1, $SourceBitmap.Width + $padLeft + $padRight)
+    $targetHeight = [Math]::Max(1, $SourceBitmap.Height + $padTop + $padBottom)
+    $padded = New-Object System.Drawing.Bitmap($targetWidth, $targetHeight)
+    $padded.SetResolution($dpiX, $dpiY)
+
+    $graphics = [System.Drawing.Graphics]::FromImage($padded)
+    try {
+        $graphics.Clear([System.Drawing.Color]::White)
+        $graphics.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+        $graphics.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighSpeed
+        $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+        $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
+        $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::None
+        $graphics.DrawImageUnscaled($SourceBitmap, $padLeft, $padTop)
+    } finally {
+        $graphics.Dispose()
+    }
+
+    return $padded
+}
+
 function Resolve-InstalledPrinterName {
     param(
         [Parameter(Mandatory = $true)]
@@ -219,8 +343,20 @@ Add-Type -AssemblyName System.Drawing
 $image = [System.Drawing.Image]::FromFile($ImagePath)
 $bitmap = New-Object System.Drawing.Bitmap($image)
 $bitmap.SetResolution(203, 203)
+$paddedBitmap = $null
+$internalPadMmLeft = if ($PaperWidthMm -ge 80) { 0.75 } else { 0.60 }
+$internalPadMmRight = if ($PaperWidthMm -ge 80) { 0.75 } else { 0.60 }
+$internalPadMmTop = if ($PaperWidthMm -ge 80) { 0.22 } else { 0.18 }
+$internalPadMmBottom = if ($PaperWidthMm -ge 80) { 9.00 } else { 8.00 }
+$paddedBitmap = New-PaddedBitmap `
+    -SourceBitmap $bitmap `
+    -PadMmLeft $internalPadMmLeft `
+    -PadMmRight $internalPadMmRight `
+    -PadMmTop $internalPadMmTop `
+    -PadMmBottom $internalPadMmBottom
 $script:ThermalTicketImage = $image
-$script:ThermalTicketBitmap = $bitmap
+$script:ThermalTicketBitmap = if ($null -ne $paddedBitmap) { $paddedBitmap } else { $bitmap }
+$script:ThermalPaperWidthMm = $PaperWidthMm
 
 try {
     $printDocument = New-Object System.Drawing.Printing.PrintDocument
@@ -233,7 +369,8 @@ try {
     }
 
     $widthHundredths = [Math]::Max(100, [int][Math]::Round(($PaperWidthMm / 25.4) * 100))
-    $heightHundredths = [Math]::Max(100, [int][Math]::Round(($bitmap.Height / [double]$bitmap.Width) * $widthHundredths))
+    $printBitmap = if ($null -ne $script:ThermalTicketBitmap) { $script:ThermalTicketBitmap } else { $bitmap }
+    $heightHundredths = [Math]::Max(100, [int][Math]::Round(($printBitmap.Height / [double]$printBitmap.Width) * $widthHundredths))
 
     $paperSize = New-Object System.Drawing.Printing.PaperSize('ThermalTicket', $widthHundredths, $heightHundredths)
     $printDocument.DefaultPageSettings.PaperSize = $paperSize
@@ -272,16 +409,81 @@ try {
             # Algunas colas GDI no exponen estas propiedades.
         }
 
-        $bounds = $eventArgs.MarginBounds
-        if ($null -eq $bounds -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
-            $bounds = $eventArgs.PageBounds
-        }
-        if ($null -eq $bounds -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
-            $bounds = New-Object System.Drawing.Rectangle(0, 0, $ticketImage.Width, $ticketImage.Height)
+        $pageBounds = Resolve-RectangleValue -Value $eventArgs.PageBounds -FallbackWidth $ticketImage.Width -FallbackHeight $ticketImage.Height
+        if ($null -eq $pageBounds -or (Resolve-ScalarInt -Value $pageBounds.Width) -le 0 -or (Resolve-ScalarInt -Value $pageBounds.Height) -le 0) {
+            $pageBounds = New-Rectangle -X 0 -Y 0 -Width $ticketImage.Width -Height $ticketImage.Height
         }
 
-        $target = New-Object System.Drawing.Rectangle($bounds.X, $bounds.Y, $bounds.Width, $bounds.Height)
-        $graphics.DrawImage($ticketImage, $target)
+        $clipBounds = Resolve-RectangleValue -Value $graphics.VisibleClipBounds -FallbackWidth $pageBounds.Width -FallbackHeight $pageBounds.Height
+        $bounds = $pageBounds
+        if ($null -ne $clipBounds -and (Resolve-ScalarInt -Value $clipBounds.Width) -gt 0 -and (Resolve-ScalarInt -Value $clipBounds.Height) -gt 0) {
+            $intersected = [System.Drawing.Rectangle]::Intersect($pageBounds, $clipBounds)
+            if ((Resolve-ScalarInt -Value $intersected.Width) -gt 0 -and (Resolve-ScalarInt -Value $intersected.Height) -gt 0) {
+                $bounds = $intersected
+            } else {
+                $bounds = $clipBounds
+            }
+        }
+        if ($null -eq $bounds -or (Resolve-ScalarInt -Value $bounds.Width) -le 0 -or (Resolve-ScalarInt -Value $bounds.Height) -le 0) {
+            $bounds = New-Rectangle -X 0 -Y 0 -Width $ticketImage.Width -Height $ticketImage.Height
+        }
+
+        $paperWidthForInset = [double] $script:ThermalPaperWidthMm
+        if ($paperWidthForInset -ge 80) {
+            $safeInsetMmLeft = 0.45
+            $safeInsetMmRight = 0.45
+            $safeInsetMmTop = 0.12
+            $safeInsetMmBottom = 0.55
+        } else {
+            $safeInsetMmLeft = 0.35
+            $safeInsetMmRight = 0.35
+            $safeInsetMmTop = 0.10
+            $safeInsetMmBottom = 0.45
+        }
+
+        $safeInsetLeft = [Math]::Max(1, [int][Math]::Round(($safeInsetMmLeft / 25.4) * $graphics.DpiX))
+        $safeInsetRight = [Math]::Max(1, [int][Math]::Round(($safeInsetMmRight / 25.4) * $graphics.DpiX))
+        $safeInsetTop = [Math]::Max(0, [int][Math]::Round(($safeInsetMmTop / 25.4) * $graphics.DpiY))
+        $safeInsetBottom = [Math]::Max(1, [int][Math]::Round(($safeInsetMmBottom / 25.4) * $graphics.DpiY))
+        $boundsX = Resolve-ScalarInt -Value $bounds.X
+        $boundsY = Resolve-ScalarInt -Value $bounds.Y
+        $boundsWidth = Resolve-ScalarInt -Value $bounds.Width -Default $ticketImage.Width
+        $boundsHeight = Resolve-ScalarInt -Value $bounds.Height -Default $ticketImage.Height
+
+        if ($boundsWidth - $safeInsetLeft - $safeInsetRight -gt 0 -and $boundsHeight - $safeInsetTop - $safeInsetBottom -gt 0) {
+            $bounds = New-Rectangle `
+                -X ($boundsX + $safeInsetLeft) `
+                -Y ($boundsY + $safeInsetTop) `
+                -Width ($boundsWidth - $safeInsetLeft - $safeInsetRight) `
+                -Height ($boundsHeight - $safeInsetTop - $safeInsetBottom)
+            $boundsX = Resolve-ScalarInt -Value $bounds.X
+            $boundsY = Resolve-ScalarInt -Value $bounds.Y
+            $boundsWidth = Resolve-ScalarInt -Value $bounds.Width -Default $ticketImage.Width
+            $boundsHeight = Resolve-ScalarInt -Value $bounds.Height -Default $ticketImage.Height
+        }
+
+        $widthScale = $boundsWidth / [double] $ticketImage.Width
+        $heightScale = $boundsHeight / [double] $ticketImage.Height
+        $fitScale = [Math]::Min($widthScale, $heightScale)
+        if ($fitScale -le 0) {
+            $fitScale = 1.0
+        }
+
+        $targetWidth = [Math]::Max(1, [int][Math]::Round($ticketImage.Width * $fitScale))
+        $targetHeight = [Math]::Max(1, [int][Math]::Round($ticketImage.Height * $fitScale))
+        $targetX = $boundsX + [Math]::Max(0, [int][Math]::Floor(($boundsWidth - $targetWidth) / 2))
+        $targetY = $boundsY
+
+        $target = New-Rectangle -X $targetX -Y $targetY -Width $targetWidth -Height $targetHeight
+        $graphics.DrawImage(
+            $ticketImage,
+            $target,
+            0,
+            0,
+            $ticketImage.Width,
+            $ticketImage.Height,
+            [System.Drawing.GraphicsUnit]::Pixel
+        )
         $eventArgs.HasMorePages = $false
     }.GetNewClosure()
 
@@ -295,10 +497,14 @@ try {
 
     Write-Output 'OK'
 } finally {
+    if ($null -ne $paddedBitmap) {
+        $paddedBitmap.Dispose()
+    }
     if ($null -ne $bitmap) {
         $bitmap.Dispose()
     }
     $script:ThermalTicketImage = $null
     $script:ThermalTicketBitmap = $null
+    $script:ThermalPaperWidthMm = $null
     $image.Dispose()
 }

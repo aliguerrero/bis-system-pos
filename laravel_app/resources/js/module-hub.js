@@ -170,7 +170,7 @@ hubRoots.forEach((hubRoot) => {
 
     const isModalOnlyPresentation = (modal) => modal instanceof HTMLElement
         && modal.matches(
-            '#ventasNotaCreateModal, .ventas-notas-modal, #ventasIgtfDetailModal, .ventas-igtf-modal, #productoModal, #productoEtiquetasModal, #productoScannerModal, #productoVistaModal, #productoWhatsappModal, #componenteModal, #componentesDetalleModal, #componenteScannerModal, #stockModal, #stockScannerModal, #movimientoModal, #movScannerModal, #transferenciaModal, #transferScannerModal, #proveedorModal, #proveedorProductosModal, #proveedorScannerModal, #etiquetasScannerModal'
+            '#ventasNotaCreateModal, .ventas-notas-modal, #ventasIgtfDetailModal, .ventas-igtf-modal, #productoModal, #productoEtiquetasModal, #productoScannerModal, #productoVistaModal, #productoWhatsappModal, #componenteModal, #componentesDetalleModal, #componenteScannerModal, #stockModal, #stockScannerModal, #movimientoModal, #movimientoDetalleModal, #movScannerModal, #transferenciaModal, #transferScannerModal, #proveedorModal, #proveedorProductosModal, #proveedorScannerModal, #etiquetasScannerModal'
         );
 
     const setFrameModalOnlyPresentation = (frame, active) => {

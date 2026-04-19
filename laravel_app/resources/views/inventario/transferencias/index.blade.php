@@ -65,22 +65,24 @@
             </summary>
             <div class="ventas-control-disclosure-body">
                 <div class="products-search-shell">
-                    <input
-                        type="search"
-                        class="form-control products-search js-transfer-search"
-                        placeholder="Buscar por estado, almacenes, producto o referencia..."
-                        maxlength="150"
-                    >
-                    <button
-                        type="button"
-                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-transfer-search-scanner"
-                        title="Escanear para buscar transferencia"
-                        aria-label="Escanear para buscar transferencia"
-                        aria-hidden="true"
-                        disabled
-                    >
-                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                    </button>
+                    <div class="products-search-input-wrap">
+                        <input
+                            type="search"
+                            class="form-control products-search js-transfer-search"
+                            placeholder="Buscar por estado, almacenes, producto o referencia..."
+                            maxlength="150"
+                        >
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only products-search-scan-btn js-transfer-search-scanner"
+                            title="Escanear para buscar transferencia"
+                            aria-label="Escanear para buscar transferencia"
+                            aria-hidden="true"
+                            disabled
+                        >
+                            <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
         </details>

@@ -26,6 +26,7 @@ class AppServiceProvider extends ServiceProvider
         }
 
         $this->applyRuntimeOverridesFromEnvFile();
+        $this->configureRuntimeViewCompiledPath();
     }
 
     /**
@@ -154,6 +155,63 @@ class AppServiceProvider extends ServiceProvider
         if (!$matchesHost) {
             config()->set('session.domain', null);
         }
+    }
+
+    private function configureRuntimeViewCompiledPath(): void
+    {
+        $configuredPath = $this->envFileValue('VIEW_COMPILED_PATH');
+        $candidates = [];
+
+        if (is_string($configuredPath) && trim($configuredPath) !== '') {
+            $candidates[] = trim($configuredPath);
+        }
+
+        $storageCompiled = storage_path('framework/views');
+        $runtimeCompiled = $this->runtimeBladeCompiledPath();
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $candidates[] = $runtimeCompiled;
+            $candidates[] = $storageCompiled;
+        } else {
+            $candidates[] = $storageCompiled;
+            $candidates[] = $runtimeCompiled;
+        }
+
+        foreach ($candidates as $candidate) {
+            if (!is_string($candidate) || trim($candidate) === '') {
+                continue;
+            }
+
+            $normalized = $this->ensureCompiledViewDirectory($candidate);
+            if ($normalized !== null) {
+                config()->set('view.compiled', $normalized);
+                return;
+            }
+        }
+    }
+
+    private function runtimeBladeCompiledPath(): string
+    {
+        $baseHash = substr(sha1((string) base_path()), 0, 12);
+        return rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'app_bis_blade_' . $baseHash;
+    }
+
+    private function ensureCompiledViewDirectory(string $path): ?string
+    {
+        $normalized = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, trim($path));
+        if ($normalized === '') {
+            return null;
+        }
+
+        if (!is_dir($normalized) && !@mkdir($normalized, 0775, true) && !is_dir($normalized)) {
+            return null;
+        }
+
+        if (!is_writable($normalized)) {
+            return null;
+        }
+
+        return $normalized;
     }
 
     /**

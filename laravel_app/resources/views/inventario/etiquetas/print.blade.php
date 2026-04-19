@@ -4,161 +4,118 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Etiquetas de inventario</title>
+    @php
+        $printGrid = is_array($render['grid'] ?? null) ? $render['grid'] : [];
+        $pageOrientation = trim((string) ($printGrid['page_orientation'] ?? 'portrait'));
+        if (!in_array($pageOrientation, ['portrait', 'landscape'], true)) {
+            $pageOrientation = 'portrait';
+        }
+    @endphp
     <style>
+        @page {
+            size: A4 {{ $pageOrientation }};
+            margin: 0;
+        }
         * { box-sizing: border-box; }
         body {
             margin: 0;
-            font-family: Arial, sans-serif;
-            color: #101827;
-            background: #fff;
             padding: 0;
-        }
-        .print-wrap { width: 100%; }
-        .inventario-etiquetas-preview-grid {
-            display: grid;
-            grid-template-columns: repeat(var(--label-columns, 4), var(--label-width, 50mm));
-            grid-auto-rows: var(--label-height, 30mm);
-            gap: var(--label-gap-v, 3mm) var(--label-gap-h, 3mm);
-            padding: var(--label-margin-top, 0mm) var(--label-margin-right, 0mm) var(--label-margin-bottom, 0mm) var(--label-margin-left, 0mm);
-            align-items: stretch;
-            align-content: start;
-        }
-        .inventario-etiquetas-preview-item {
-            border: 0.2mm solid #d3dae8;
-            border-radius: 1.8mm;
-            padding: 2.2mm;
-            display: flex;
-            flex-direction: column;
-            justify-content: flex-start;
-            overflow: hidden;
             background: #fff;
+            color: #111827;
+            font-family: Arial, sans-serif;
         }
-        .inventario-etiquetas-preview-logo img {
-            max-width: 100%;
-            height: auto;
-            display: inline-block;
+        .print-wrap {
+            width: calc(var(--sheet-page-width-mm, 210) * 1mm);
+            min-height: calc(var(--sheet-page-height-mm, 297) * 1mm);
+            margin: 0 auto;
         }
-        .inventario-etiquetas-preview-company,
-        .inventario-etiquetas-preview-name,
-        .inventario-etiquetas-preview-sku,
-        .inventario-etiquetas-preview-price,
-        .inventario-etiquetas-preview-note {
-            margin: 0;
-            line-height: 1.2;
-            word-break: break-word;
+        .inventario-label-sheet-page {
+            width: calc(var(--sheet-page-width-mm, 210) * 1mm);
+            min-height: calc(var(--sheet-page-height-mm, 297) * 1mm);
         }
-        .inventario-etiquetas-preview-name,
-        .inventario-etiquetas-preview-price {
-            font-weight: 700;
+        .inventario-label-sheet-page--break {
+            page-break-after: always;
+            break-after: page;
         }
-        .is-thermal-vertical .segment-logo { order: 1; }
-        .is-thermal-vertical .segment-name { order: 2; }
-        .is-thermal-vertical .segment-code { order: 3; }
-        .is-thermal-vertical .segment-price { order: 4; }
-        .is-thermal-vertical .segment-company { order: 5; opacity: 0.78; }
-        .is-thermal-vertical .segment-sku { order: 6; opacity: 0.8; }
-        .is-thermal-vertical .segment-note { order: 7; }
-        .is-thermal-horizontal .segment-logo { order: 1; }
-        .is-thermal-horizontal .segment-company { order: 2; opacity: 0.82; }
-        .is-thermal-horizontal .segment-name { order: 3; }
-        .is-thermal-horizontal .segment-price { order: 4; }
-        .is-thermal-horizontal .segment-code { order: 5; }
-        .is-thermal-horizontal .segment-sku { order: 6; opacity: 0.82; }
-        .is-thermal-horizontal .segment-note { order: 7; }
-        .inventario-etiquetas-preview-item.is-thermal-horizontal {
+        .inventario-label-sheet-grid {
             display: grid;
-            grid-template-columns: auto minmax(0, 1fr) auto;
-            grid-auto-rows: min-content;
-            align-items: center;
-            align-content: center;
-            gap: 1.5mm;
-            text-align: center !important;
+            grid-template-columns: repeat(var(--sheet-columns, 4), minmax(0, max-content));
+            gap: calc(var(--sheet-gap-v-mm, 3) * 1mm) calc(var(--sheet-gap-h-mm, 3) * 1mm);
+            padding:
+                calc(var(--sheet-margin-top-mm, 8) * 1mm)
+                calc(var(--sheet-margin-right-mm, 8) * 1mm)
+                calc(var(--sheet-margin-bottom-mm, 8) * 1mm)
+                calc(var(--sheet-margin-left-mm, 8) * 1mm);
+            align-content: start;
+            align-items: start;
+            width: calc(var(--sheet-page-width-mm, 210) * 1mm);
+            min-height: calc(var(--sheet-page-height-mm, 297) * 1mm);
         }
-        .is-thermal-horizontal .inventario-etiquetas-preview-logo {
-            grid-column: 1;
-            grid-row: 1 / span 5;
-            justify-self: center;
-            max-width: 45%;
+        .inventario-label-scene {
+            position: relative;
+            width: calc(var(--scene-width-mm, 50) * 1mm);
+            height: calc(var(--scene-height-mm, 30) * 1mm);
+            background: #fff;
+            overflow: hidden;
+            isolation: isolate;
+            break-inside: avoid;
         }
-        .is-thermal-horizontal .inventario-etiquetas-preview-logo img {
-            max-height: 44mm;
-            object-fit: contain;
+        .inventario-label-scene__printable {
+            position: absolute;
+            border: 0.18mm dashed rgba(17, 24, 39, 0.18);
+            pointer-events: none;
         }
-        .is-thermal-horizontal .segment-company,
-        .is-thermal-horizontal .segment-name,
-        .is-thermal-horizontal .segment-sku,
-        .is-thermal-horizontal .segment-note {
-            grid-column: 2;
-            justify-self: center;
-            min-width: 0;
-            max-width: 100%;
-        }
-        .is-thermal-horizontal .segment-price {
-            grid-column: 2;
-            justify-self: center;
-            min-width: 0;
-            max-width: 100%;
-            line-height: 1;
-            white-space: nowrap;
-            word-break: normal;
-            overflow-wrap: normal;
-        }
-        .is-thermal-horizontal .segment-code {
-            grid-column: 3;
-            grid-row: 1 / span 5;
-            justify-self: center;
-            margin-left: 0;
-            min-height: 0;
-        }
-        .inventario-etiquetas-preview-code {
-            margin-top: 1mm;
+        .inventario-label-element {
+            position: absolute;
+            transform-origin: center center;
             display: flex;
-            justify-content: center;
             align-items: center;
-            min-height: 10mm;
+            justify-content: center;
+            overflow: hidden;
         }
-        .inventario-etiquetas-preview-code img {
-            max-width: 100%;
-            max-height: 18mm;
-            width: auto;
-            height: auto;
-        }
-        .inventario-etiquetas-preview-code.is-barcode img {
+        .inventario-label-element span,
+        .inventario-label-element img {
             width: 100%;
-            max-height: 16mm;
+            height: 100%;
+            display: block;
+        }
+        .inventario-label-element span {
+            line-height: 1.12;
+            word-break: break-word;
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: var(--label-max-lines, 1);
+        }
+        .inventario-label-element--empresa span,
+        .inventario-label-element--sku span {
+            color: #4b5563;
+        }
+        .inventario-label-element--producto span,
+        .inventario-label-element--precio span {
+            font-weight: 800;
+        }
+        .inventario-label-element--frame span {
+            border: calc(var(--label-stroke-mm, 0.45) * 1mm) solid #111827;
+            border-radius: calc(var(--label-radius-mm, 1.4) * 1mm);
+            width: 100%;
+            height: 100%;
+        }
+        .inventario-label-element--logo img,
+        .inventario-label-element--code img {
             object-fit: contain;
         }
-        .inventario-etiquetas-preview-code.is-qr img {
-            max-width: 18mm;
-            max-height: 18mm;
-        }
-        .is-thermal-horizontal .inventario-etiquetas-preview-code {
-            margin-top: 0;
-        }
-        .is-thermal-horizontal .inventario-etiquetas-preview-code img {
-            max-height: 36mm;
-        }
-        .is-thermal-horizontal .inventario-etiquetas-preview-code.is-barcode img {
-            width: 34mm;
-            max-height: 20mm;
-        }
-        .is-thermal-horizontal .inventario-etiquetas-preview-code.is-qr img {
-            max-width: 36mm;
-            max-height: 36mm;
+        .inventario-label-element--code.is-code-barcode img {
+            object-fit: fill;
         }
         @media print {
-            body {
-                padding: 0;
-            }
-            .inventario-etiquetas-preview-item {
-                break-inside: avoid;
-            }
+            body { padding: 0; }
         }
     </style>
 </head>
 <body>
     <div class="print-wrap">
-        @include('inventario.etiquetas.partials.preview', ['labels' => $labels, 'config' => $config, 'mode' => 'print'])
+        @include('inventario.etiquetas.partials.preview', ['render' => $render])
     </div>
 </body>
 </html>

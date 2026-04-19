@@ -65,22 +65,24 @@
             </summary>
             <div class="ventas-control-disclosure-body">
                 <div class="products-search-shell">
-                    <input
-                        type="search"
-                        class="form-control products-search js-componentes-search"
-                        placeholder="Buscar por producto compuesto o componente..."
-                        maxlength="120"
-                    >
-                    <button
-                        type="button"
-                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-componentes-search-scanner"
-                        title="Escanear para buscar componente"
-                        aria-label="Escanear para buscar componente"
-                        aria-hidden="true"
-                        disabled
-                    >
-                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                    </button>
+                    <div class="products-search-input-wrap">
+                        <input
+                            type="search"
+                            class="form-control products-search js-componentes-search"
+                            placeholder="Buscar por producto compuesto o componente..."
+                            maxlength="120"
+                        >
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only products-search-scan-btn js-componentes-search-scanner"
+                            title="Escanear para buscar componente"
+                            aria-label="Escanear para buscar componente"
+                            aria-hidden="true"
+                            disabled
+                        >
+                            <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
         </details>

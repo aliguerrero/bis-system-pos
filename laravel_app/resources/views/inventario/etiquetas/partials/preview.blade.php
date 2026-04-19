@@ -1,179 +1,81 @@
 @php
-    $layout = is_array($config['layout'] ?? null) ? $config['layout'] : [];
-    $content = is_array($config['contenido'] ?? null) ? $config['contenido'] : [];
-    $format = trim((string) ($config['formato'] ?? 'a4'));
-    $mode = trim((string) ($mode ?? 'preview'));
-    $labelWidth = (float) ($layout['label_width_mm'] ?? 50);
-    $labelHeight = (float) ($layout['label_height_mm'] ?? 30);
-    $marginTop = (float) ($layout['margin_top_mm'] ?? 8);
-    $marginRight = (float) ($layout['margin_right_mm'] ?? 8);
-    $marginBottom = (float) ($layout['margin_bottom_mm'] ?? 8);
-    $marginLeft = (float) ($layout['margin_left_mm'] ?? 8);
-    $gapH = (float) ($layout['gap_h_mm'] ?? 3);
-    $gapV = (float) ($layout['gap_v_mm'] ?? 3);
-    $columns = max(1, (int) ($layout['columns'] ?? 4));
-    $font = trim((string) ($layout['font_family'] ?? 'Arial'));
-    $fontSize = (float) ($layout['font_size_pt'] ?? 10);
-    $titleSize = (float) ($layout['title_size_pt'] ?? 11);
-    $priceSize = (float) ($layout['price_size_pt'] ?? 12);
-    $logoWidth = (float) ($layout['logo_width_mm'] ?? 14);
-    $align = trim((string) ($layout['align'] ?? 'left'));
-    $thermalOrientation = strtolower(trim((string) ($layout['thermal_orientation'] ?? 'horizontal')));
-    if (!in_array($thermalOrientation, ['horizontal', 'vertical'], true)) {
-        $thermalOrientation = 'horizontal';
-    }
-    $isThermal = str_starts_with($format, 'thermal_');
-    $previewCols = $isThermal ? 1 : $columns;
-    $thermalPaperWidthMm = match ($format) {
-        'thermal_80' => 80.0,
-        'thermal_58' => 58.0,
-        default => 210.0,
-    };
-    $paperWidthMm = $isThermal && $thermalOrientation === 'horizontal'
-        ? max($labelWidth + $marginLeft + $marginRight, $thermalPaperWidthMm)
-        : $thermalPaperWidthMm;
-    $paperHeightMm = $isThermal
-        ? ($thermalOrientation === 'horizontal'
-            ? max($labelHeight + $marginTop + $marginBottom, $thermalPaperWidthMm)
-            : max($labelHeight + $marginTop + $marginBottom + 18, 72.0))
-        : 297.0;
-    $previewScale = match ($format) {
-        'thermal_58' => $thermalOrientation === 'vertical' ? 5.15 : 3.25,
-        'thermal_80' => $thermalOrientation === 'vertical' ? 4.55 : 2.85,
-        default => 3.08,
-    };
-    $itemClass = $isThermal
-        ? 'inventario-etiquetas-preview-item is-thermal-item is-thermal-' . $thermalOrientation
-        : 'inventario-etiquetas-preview-item is-sheet-item';
+    $render = is_array($render ?? null) ? $render : [];
+    $mode = trim((string) ($render['mode'] ?? 'preview'));
+    $format = trim((string) ($render['format'] ?? 'a4'));
+    $grid = is_array($render['grid'] ?? null) ? $render['grid'] : [];
+    $labels = is_array($render['labels'] ?? null) ? $render['labels'] : [];
+    $surface = is_array($render['surface_mm'] ?? null) ? $render['surface_mm'] : ['width' => 50, 'height' => 30];
+    $previewScale = (float) ($render['preview_scale'] ?? 5.2);
+    $sheetPreviewSlots = is_array($render['sheet_preview_slots'] ?? null) ? $render['sheet_preview_slots'] : [];
+    $firstScene = $labels[0] ?? null;
+    $sheetColumns = max(1, (int) ($grid['columns'] ?? 4));
+    $sheetCapacity = max(1, (int) ($grid['capacity'] ?? $sheetColumns));
+    $sheetGapH = number_format((float) ($grid['gap_h_mm'] ?? 3), 2, '.', '');
+    $sheetGapV = number_format((float) ($grid['gap_v_mm'] ?? 3), 2, '.', '');
+    $sheetMarginTop = number_format((float) ($grid['margin_top_mm'] ?? 8), 2, '.', '');
+    $sheetMarginRight = number_format((float) ($grid['margin_right_mm'] ?? 8), 2, '.', '');
+    $sheetMarginBottom = number_format((float) ($grid['margin_bottom_mm'] ?? 8), 2, '.', '');
+    $sheetMarginLeft = number_format((float) ($grid['margin_left_mm'] ?? 8), 2, '.', '');
+    $sheetPageWidth = number_format((float) ($grid['page_width_mm'] ?? 210), 2, '.', '');
+    $sheetPageHeight = number_format((float) ($grid['page_height_mm'] ?? 297), 2, '.', '');
+    $labelPages = $mode === 'print'
+        ? array_chunk($labels, $sheetCapacity)
+        : [];
 @endphp
 
-@if ($mode === 'print')
-    <div
-        class="inventario-etiquetas-preview-grid inventario-etiquetas-preview-grid-print"
-        style="--label-width: {{ number_format($labelWidth, 2, '.', '') }}mm; --label-height: {{ number_format($labelHeight, 2, '.', '') }}mm; --label-margin-top: {{ number_format($marginTop, 2, '.', '') }}mm; --label-margin-right: {{ number_format($marginRight, 2, '.', '') }}mm; --label-margin-bottom: {{ number_format($marginBottom, 2, '.', '') }}mm; --label-margin-left: {{ number_format($marginLeft, 2, '.', '') }}mm; --label-gap-h: {{ number_format($gapH, 2, '.', '') }}mm; --label-gap-v: {{ number_format($gapV, 2, '.', '') }}mm; --label-columns: {{ $previewCols }};"
-    >
-        @foreach ($labels as $label)
-            @php
-                $logoDataUri = trim((string) ($label['empresa_logo_data_uri'] ?? ''));
-                $logoUrl = trim((string) ($label['empresa_logo_url'] ?? ''));
-                $logoSrc = $logoDataUri !== '' ? $logoDataUri : $logoUrl;
-                $codeDataUri = trim((string) ($label['codigo_data_uri'] ?? ''));
-                $codeClass = trim((string) ($label['codigo_tipo'] ?? 'qr')) === 'barcode' ? 'is-barcode' : 'is-qr';
-            @endphp
-            <article class="{{ $itemClass }}" style="font-family: {{ $font !== '' ? $font : 'Arial' }}, sans-serif; text-align: {{ $align }};">
-                @if (($content['mostrar_logo'] ?? true) && $logoSrc !== '')
-                    <div class="inventario-etiquetas-preview-logo segment-logo">
-                        <img src="{{ $logoSrc }}" alt="Logo empresa" style="width: {{ number_format($logoWidth, 2, '.', '') }}mm;">
-                    </div>
-                @endif
-
-                @if ($content['mostrar_empresa'] ?? true)
-                    <p class="inventario-etiquetas-preview-company segment-company mb-1" style="font-size: {{ number_format($fontSize, 2, '.', '') }}pt;">
-                        {{ $label['empresa_nombre'] ?? '' }}
-                    </p>
-                @endif
-
-                @if ($content['mostrar_producto'] ?? true)
-                    <p class="inventario-etiquetas-preview-name segment-name mb-1" style="font-size: {{ number_format($titleSize, 2, '.', '') }}pt;">
-                        {{ $label['nombre'] ?? '' }}
-                    </p>
-                @endif
-
-                @if (($content['mostrar_sku'] ?? true) && !empty($label['sku']))
-                    <p class="inventario-etiquetas-preview-sku segment-sku mb-1" style="font-size: {{ number_format($fontSize, 2, '.', '') }}pt;">
-                        SKU: {{ $label['sku'] }}
-                    </p>
-                @endif
-
-                @if ($content['mostrar_precio'] ?? true)
-                    <p class="inventario-etiquetas-preview-price segment-price mb-1" style="font-size: {{ number_format($priceSize, 2, '.', '') }}pt;">
-                        @if ($content['mostrar_moneda'] ?? true)
-                            {{ $label['precio_mostrar_moneda'] ?? ($label['moneda'] ?? 'VES') }}
-                        @endif
-                        {{ $label['precio_mostrar_label'] ?? ($label['precio_label'] ?? '0,00') }}
-                    </p>
-                @endif
-
-                @if (($content['mostrar_codigo'] ?? true) && $codeDataUri !== '')
-                    <div class="inventario-etiquetas-preview-code segment-code {{ $codeClass }} mb-1">
-                        <img src="{{ $codeDataUri }}" alt="Codigo {{ $label['codigo_tipo'] ?? 'qr' }}">
-                    </div>
-                @endif
-
-                @if (!empty($label['texto_adicional']))
-                    <p class="inventario-etiquetas-preview-note segment-note mb-0" style="font-size: {{ number_format($fontSize, 2, '.', '') }}pt;">
-                        {{ $label['texto_adicional'] }}
-                    </p>
-                @endif
-            </article>
-        @endforeach
-    </div>
-@else
-    <div class="inventario-etiquetas-preview-stage">
-        <div
-            class="inventario-etiquetas-preview-paper {{ $isThermal ? 'is-thermal-paper' : 'is-sheet-paper' }} is-orientation-{{ $thermalOrientation }}"
-            style="--paper-width-mm: {{ number_format($paperWidthMm, 2, '.', '') }}; --paper-height-mm: {{ number_format($paperHeightMm, 2, '.', '') }}; --preview-scale: {{ number_format($previewScale, 2, '.', '') }};"
+@if ($labels === [])
+    <div class="inventario-etiquetas-preview-empty">No hay vista previa disponible.</div>
+@elseif ($mode === 'print')
+    @foreach ($labelPages as $pageIndex => $pageScenes)
+        <section
+            class="inventario-label-sheet-page {{ $pageIndex < count($labelPages) - 1 ? 'inventario-label-sheet-page--break' : '' }}"
         >
             <div
-                class="inventario-etiquetas-preview-grid inventario-etiquetas-preview-grid-preview"
-                style="--label-width-mm: {{ number_format($labelWidth, 2, '.', '') }}; --label-height-mm: {{ number_format($labelHeight, 2, '.', '') }}; --label-width: {{ number_format($labelWidth, 2, '.', '') }}mm; --label-height: {{ number_format($labelHeight, 2, '.', '') }}mm; --label-margin-top-mm: {{ number_format($marginTop, 2, '.', '') }}; --label-margin-right-mm: {{ number_format($marginRight, 2, '.', '') }}; --label-margin-bottom-mm: {{ number_format($marginBottom, 2, '.', '') }}; --label-margin-left-mm: {{ number_format($marginLeft, 2, '.', '') }}; --label-margin-top: {{ number_format($marginTop, 2, '.', '') }}mm; --label-margin-right: {{ number_format($marginRight, 2, '.', '') }}mm; --label-margin-bottom: {{ number_format($marginBottom, 2, '.', '') }}mm; --label-margin-left: {{ number_format($marginLeft, 2, '.', '') }}mm; --label-gap-h-mm: {{ number_format($gapH, 2, '.', '') }}; --label-gap-v-mm: {{ number_format($gapV, 2, '.', '') }}; --label-gap-h: {{ number_format($gapH, 2, '.', '') }}mm; --label-gap-v: {{ number_format($gapV, 2, '.', '') }}mm; --label-columns: {{ $previewCols }};"
+                class="inventario-label-sheet-grid inventario-label-sheet-grid--print"
+                style="--sheet-columns: {{ $sheetColumns }}; --sheet-gap-h-mm: {{ $sheetGapH }}; --sheet-gap-v-mm: {{ $sheetGapV }}; --sheet-margin-top-mm: {{ $sheetMarginTop }}; --sheet-margin-right-mm: {{ $sheetMarginRight }}; --sheet-margin-bottom-mm: {{ $sheetMarginBottom }}; --sheet-margin-left-mm: {{ $sheetMarginLeft }}; --sheet-page-width-mm: {{ $sheetPageWidth }}; --sheet-page-height-mm: {{ $sheetPageHeight }};"
             >
-                @foreach ($labels as $label)
-                    @php
-                        $logoDataUri = trim((string) ($label['empresa_logo_data_uri'] ?? ''));
-                        $logoUrl = trim((string) ($label['empresa_logo_url'] ?? ''));
-                        $logoSrc = $logoDataUri !== '' ? $logoDataUri : $logoUrl;
-                        $codeDataUri = trim((string) ($label['codigo_data_uri'] ?? ''));
-                        $codeClass = trim((string) ($label['codigo_tipo'] ?? 'qr')) === 'barcode' ? 'is-barcode' : 'is-qr';
-                    @endphp
-                    <article class="{{ $itemClass }}" style="font-family: {{ $font !== '' ? $font : 'Arial' }}, sans-serif; text-align: {{ $align }};">
-                        @if (($content['mostrar_logo'] ?? true) && $logoSrc !== '')
-                            <div class="inventario-etiquetas-preview-logo segment-logo">
-                                <img src="{{ $logoSrc }}" alt="Logo empresa" style="--logo-width-mm: {{ number_format($logoWidth, 2, '.', '') }};">
-                            </div>
-                        @endif
-
-                        @if ($content['mostrar_empresa'] ?? true)
-                            <p class="inventario-etiquetas-preview-company segment-company mb-1" style="font-size: {{ number_format($fontSize, 2, '.', '') }}pt;">
-                                {{ $label['empresa_nombre'] ?? '' }}
-                            </p>
-                        @endif
-
-                        @if ($content['mostrar_producto'] ?? true)
-                            <p class="inventario-etiquetas-preview-name segment-name mb-1" style="font-size: {{ number_format($titleSize, 2, '.', '') }}pt;">
-                                {{ $label['nombre'] ?? '' }}
-                            </p>
-                        @endif
-
-                        @if (($content['mostrar_sku'] ?? true) && !empty($label['sku']))
-                            <p class="inventario-etiquetas-preview-sku segment-sku mb-1" style="font-size: {{ number_format($fontSize, 2, '.', '') }}pt;">
-                                SKU: {{ $label['sku'] }}
-                            </p>
-                        @endif
-
-                        @if ($content['mostrar_precio'] ?? true)
-                            <p class="inventario-etiquetas-preview-price segment-price mb-1" style="font-size: {{ number_format($priceSize, 2, '.', '') }}pt;">
-                                @if ($content['mostrar_moneda'] ?? true)
-                                    {{ $label['precio_mostrar_moneda'] ?? ($label['moneda'] ?? 'VES') }}
-                                @endif
-                                {{ $label['precio_mostrar_label'] ?? ($label['precio_label'] ?? '0,00') }}
-                            </p>
-                        @endif
-
-                        @if (($content['mostrar_codigo'] ?? true) && $codeDataUri !== '')
-                            <div class="inventario-etiquetas-preview-code segment-code {{ $codeClass }} mb-1">
-                                <img src="{{ $codeDataUri }}" alt="Codigo {{ $label['codigo_tipo'] ?? 'qr' }}">
-                            </div>
-                        @endif
-
-                        @if (!empty($label['texto_adicional']))
-                            <p class="inventario-etiquetas-preview-note segment-note mb-0" style="font-size: {{ number_format($fontSize, 2, '.', '') }}pt;">
-                                {{ $label['texto_adicional'] }}
-                            </p>
-                        @endif
-                    </article>
+                @foreach ($pageScenes as $scene)
+                    @include('inventario.etiquetas.partials.scene', ['scene' => $scene, 'wrapperClass' => 'inventario-label-scene--print', 'showPrintableGuide' => false])
                 @endforeach
             </div>
+        </section>
+    @endforeach
+@else
+    <div class="inventario-label-preview-shell {{ $format !== 'a4' ? 'is-thermal-preview' : 'is-sheet-preview' }}">
+        <div class="inventario-label-preview-card">
+            <header class="inventario-label-preview-card__header">
+                <strong>Etiqueta editable</strong>
+                <span>{{ $format === 'a4' ? 'Base individual replicada en la hoja' : 'Area visible vs. area imprimible real' }}</span>
+            </header>
+            <div class="inventario-label-preview-stage">
+                <div
+                    class="inventario-label-preview-paper {{ $format !== 'a4' ? 'is-thermal-paper' : 'is-sheet-paper' }}"
+                    style="--preview-scale: {{ number_format($previewScale, 2, '.', '') }}; --paper-width-mm: {{ number_format((float) ($surface['width'] ?? 50), 2, '.', '') }}; --paper-height-mm: {{ number_format((float) ($surface['height'] ?? 30), 2, '.', '') }};"
+                >
+                    @if (is_array($firstScene))
+                        @include('inventario.etiquetas.partials.scene', ['scene' => $firstScene, 'wrapperClass' => 'inventario-label-scene--preview', 'showPrintableGuide' => true])
+                    @endif
+                </div>
+            </div>
         </div>
+
+        @if ($format === 'a4' && is_array($firstScene))
+            <div class="inventario-label-preview-card inventario-label-preview-card--mini">
+                <header class="inventario-label-preview-card__header">
+                    <strong>Repeticion en hoja A4</strong>
+                    <span>Distribucion automatica con margenes minimos para aprovechar mejor la hoja.</span>
+                </header>
+                <div class="inventario-label-sheet-mini-stage">
+                    <div
+                        class="inventario-label-sheet-grid inventario-label-sheet-grid--mini"
+                        style="--sheet-columns: {{ $sheetColumns }}; --sheet-gap-h-mm: {{ $sheetGapH }}; --sheet-gap-v-mm: {{ $sheetGapV }}; --sheet-margin-top-mm: {{ $sheetMarginTop }}; --sheet-margin-right-mm: {{ $sheetMarginRight }}; --sheet-margin-bottom-mm: {{ $sheetMarginBottom }}; --sheet-margin-left-mm: {{ $sheetMarginLeft }}; --sheet-page-width-mm: {{ $sheetPageWidth }}; --sheet-page-height-mm: {{ $sheetPageHeight }};"
+                    >
+                        @foreach ($sheetPreviewSlots as $slot)
+                            @include('inventario.etiquetas.partials.scene', ['scene' => $firstScene, 'wrapperClass' => 'inventario-label-scene--mini', 'showPrintableGuide' => false])
+                        @endforeach
+                    </div>
+                </div>
+            </div>
+        @endif
     </div>
 @endif

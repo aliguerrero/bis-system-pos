@@ -23,6 +23,8 @@ class MovimientoController extends Controller
      */
     private const TYPES = ['entrada', 'salida', 'ajuste', 'transferencia'];
 
+    private const POS_MANAGED_TYPE = 'salida';
+
     public function index(): View
     {
         return view('inventario.movimientos.index');
@@ -306,7 +308,6 @@ class MovimientoController extends Controller
         return response()->json([
             'tipos' => [
                 ['id' => 'entrada', 'label' => 'Entrada'],
-                ['id' => 'salida', 'label' => 'Salida'],
                 ['id' => 'ajuste', 'label' => 'Ajuste'],
                 ['id' => 'transferencia', 'label' => 'Transferencia'],
             ],
@@ -439,6 +440,15 @@ class MovimientoController extends Controller
                 ], 404);
             }
 
+            if (trim((string) $current->tipo) === self::POS_MANAGED_TYPE) {
+                DB::rollBack();
+
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Las salidas de inventario se gestionan desde el POS de venta.',
+                ], 409);
+            }
+
             $reverseMutation = $this->applyStockImpact(
                 (int) $current->almacen_id,
                 (int) $current->producto_id,
@@ -569,6 +579,15 @@ class MovimientoController extends Controller
                 ], 404);
             }
 
+            if (trim((string) $current->tipo) === self::POS_MANAGED_TYPE) {
+                DB::rollBack();
+
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Las salidas de inventario se gestionan desde el POS de venta.',
+                ], 409);
+            }
+
             $reverseMutation = $this->applyStockImpact(
                 (int) $current->almacen_id,
                 (int) $current->producto_id,
@@ -660,6 +679,11 @@ class MovimientoController extends Controller
         ]);
 
         $tipo = trim((string) $payload['tipo']);
+        if ($tipo === self::POS_MANAGED_TYPE) {
+            throw ValidationException::withMessages([
+                'tipo' => 'Las salidas de inventario se generan desde el POS de venta.',
+            ]);
+        }
         $unit = $this->resolveProductUnit((int) $payload['producto_id']);
         InventoryNumberFormatter::ensureQuantityMatchesUnit(
             $payload['cantidad'] ?? null,

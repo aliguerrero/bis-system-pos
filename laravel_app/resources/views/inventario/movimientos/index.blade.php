@@ -6,7 +6,7 @@
         <p class="page-kicker mb-2">Inventario</p>
         <h1 class="page-title mb-2">Movimientos de inventario</h1>
         <p class="page-description mb-0">
-            Registra entradas, salidas, ajustes y transferencias con impacto inmediato en stock por almacen.
+            Registra entradas, ajustes y transferencias con impacto inmediato en stock por almacen.
         </p>
     </div>
 </section>
@@ -65,22 +65,24 @@
             </summary>
             <div class="ventas-control-disclosure-body">
                 <div class="products-search-shell">
-                    <input
-                        type="search"
-                        class="form-control products-search js-mov-search"
-                        placeholder="Buscar por tipo, almacen, producto, referencia o motivo..."
-                        maxlength="150"
-                    >
-                    <button
-                        type="button"
-                        class="btn page-btn-soft btn-icon-only products-search-scan-btn js-mov-search-scanner"
-                        title="Escanear para buscar movimiento"
-                        aria-label="Escanear para buscar movimiento"
-                        aria-hidden="true"
-                        disabled
-                    >
-                        <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
-                    </button>
+                    <div class="products-search-input-wrap">
+                        <input
+                            type="search"
+                            class="form-control products-search js-mov-search"
+                            placeholder="Buscar por tipo, almacen, producto, referencia o motivo..."
+                            maxlength="150"
+                        >
+                        <button
+                            type="button"
+                            class="btn page-btn-soft btn-icon-only products-search-scan-btn js-mov-search-scanner"
+                            title="Escanear para buscar movimiento"
+                            aria-label="Escanear para buscar movimiento"
+                            aria-hidden="true"
+                            disabled
+                        >
+                            <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
+                        </button>
+                    </div>
                 </div>
             </div>
         </details>
@@ -168,11 +170,10 @@
                         <div class="col-12 col-md-4">
                             <label for="mov_tipo" class="form-label d-flex align-items-center gap-1">
                                 <span>Tipo de movimiento</span>
-                                <i class="bi bi-question-circle-fill field-help-icon" data-bs-toggle="tooltip" data-bs-placement="top" title="Entrada suma stock, salida y transferencia restan, ajuste permite sumar o restar." aria-hidden="true"></i>
+                                <i class="bi bi-question-circle-fill field-help-icon" data-bs-toggle="tooltip" data-bs-placement="top" title="Entrada suma stock, transferencia descuenta del almacen origen y ajuste permite sumar o restar." aria-hidden="true"></i>
                             </label>
                             <select class="form-select js-mov-tipo" id="mov_tipo" name="tipo" required>
                                 <option value="entrada">Entrada</option>
-                                <option value="salida">Salida</option>
                                 <option value="ajuste">Ajuste</option>
                                 <option value="transferencia">Transferencia</option>
                             </select>
@@ -221,7 +222,22 @@
                                 <span>Cantidad</span>
                                 <span class="stock-field-unit js-mov-qty-sign">+</span>
                             </label>
-                            <input type="number" step="0.0001" class="form-control js-mov-cantidad" id="mov_cantidad" name="cantidad" placeholder="0.0000" required>
+                            <div class="input-group mov-qty-input-group">
+                                <input
+                                    type="text"
+                                    class="form-control js-mov-cantidad"
+                                    id="mov_cantidad"
+                                    name="cantidad"
+                                    placeholder="0.0000"
+                                    inputmode="numeric"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    data-app-vk-layout="numeric"
+                                    required
+                                >
+                                <button type="button" class="btn page-btn-soft js-mov-qty-toggle d-none" title="Agregar o quitar signo negativo" aria-label="Agregar o quitar signo negativo">+/-</button>
+                            </div>
+                            <small class="form-text text-muted js-mov-cantidad-help">Selecciona un producto para validar la unidad de medida.</small>
                             <div class="invalid-feedback js-mov-error-cantidad"></div>
                         </div>
 
@@ -271,6 +287,24 @@
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="movimientoDetalleModal" tabindex="-1" aria-labelledby="movimientoDetalleModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-lg-down">
+        <div class="modal-content movimientos-detail-modal">
+            <div class="modal-header">
+                <div>
+                    <p class="page-kicker mb-1">Inventario</p>
+                    <h2 class="modal-title fs-5 js-mov-detail-title" id="movimientoDetalleModalLabel">Detalle del movimiento</h2>
+                    <p class="text-muted small mb-0 js-mov-detail-subtitle">Consulta toda la informacion registrada para este movimiento.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="js-mov-detail-body"></div>
+            </div>
         </div>
     </div>
 </div>

@@ -5,6 +5,8 @@ import {
     configureQuantityInput,
     formatMoneyNumber,
     formatQuantityNumber,
+    normalizeInventoryUnit,
+    quantityAllowsDecimal,
 } from './inventory-number-format';
 
 const initMovimientosModule = (scope = document) => {
@@ -42,6 +44,8 @@ const initMovimientosModule = (scope = document) => {
 
     const modalEl = document.getElementById('movimientoModal');
     const modal = modalEl ? new bootstrap.Modal(modalEl) : null;
+    const detailModalEl = document.getElementById('movimientoDetalleModal');
+    const detailModal = detailModalEl ? new bootstrap.Modal(detailModalEl) : null;
     const scannerModalEl = document.getElementById('movScannerModal');
     const scannerModal = scannerModalEl ? new bootstrap.Modal(scannerModalEl) : null;
 
@@ -60,6 +64,8 @@ const initMovimientosModule = (scope = document) => {
         productoSelected: modalEl?.querySelector('.js-mov-product-selected'),
         openScanner: modalEl?.querySelector('.js-mov-open-scanner'),
         cantidad: modalEl?.querySelector('.js-mov-cantidad'),
+        qtyToggle: modalEl?.querySelector('.js-mov-qty-toggle'),
+        qtyHelp: modalEl?.querySelector('.js-mov-cantidad-help'),
         costo: modalEl?.querySelector('.js-mov-costo'),
         total: modalEl?.querySelector('.js-mov-total'),
         qtySign: modalEl?.querySelector('.js-mov-qty-sign'),
@@ -77,6 +83,11 @@ const initMovimientosModule = (scope = document) => {
             motivo: modalEl?.querySelector('.js-mov-error-motivo'),
             referencia_documento: modalEl?.querySelector('.js-mov-error-referencia_documento'),
         },
+    };
+    const detail = {
+        title: detailModalEl?.querySelector('.js-mov-detail-title'),
+        subtitle: detailModalEl?.querySelector('.js-mov-detail-subtitle'),
+        body: detailModalEl?.querySelector('.js-mov-detail-body'),
     };
 
     const scanner = {
@@ -109,6 +120,14 @@ const initMovimientosModule = (scope = document) => {
         productsById: new Map(),
         selectedProductId: 0,
         pickerOpen: false,
+    };
+    const productTapThreshold = 12;
+    const productTapSelection = {
+        option: null,
+        identifier: null,
+        startX: 0,
+        startY: 0,
+        moved: false,
     };
     const isEmbedded = String(root.dataset.isEmbed || '0') === '1' && window.parent !== window;
 
@@ -167,6 +186,13 @@ const initMovimientosModule = (scope = document) => {
         minimumFractionDigits: decimals,
         maximumFractionDigits: decimals,
     });
+    const textOr = (value, fallback = 'Sin registro') => {
+        const text = String(value ?? '').trim();
+        return text === '' ? fallback : text;
+    };
+    const statusBadgeMarkup = (label, tone = 'is-neutral') => `
+        <span class="table-status ${e(tone)}">${e(textOr(label, '-'))}</span>
+    `;
 
     const syncFullscreenButton = () => {
         if (!(ui.fullscreen instanceof HTMLButtonElement)) return;
@@ -246,14 +272,117 @@ const initMovimientosModule = (scope = document) => {
         .replace(/\s+/g, '');
 
     const currentProduct = () => state.productsById.get(Number(state.selectedProductId || 0)) || null;
+    const currentQuantityUnit = (product = null) => normalizeInventoryUnit(product?.unidad || currentProduct()?.unidad || 'UND');
+    const quantityInputAllowsNegative = () => String(form.tipo?.value || 'entrada') === 'ajuste';
+
+    const sanitizeQuantityDraft = (value, { unit = currentQuantityUnit(), allowNegative = quantityInputAllowsNegative() } = {}) => {
+        const raw = String(value ?? '').replace(/\s+/g, '');
+        const negative = allowNegative && raw.startsWith('-');
+        const source = (negative ? raw.slice(1) : raw).replace(/-/g, '');
+        const allowDecimal = quantityAllowsDecimal(unit);
+        let sanitized = '';
+        let separatorUsed = false;
+
+        for (const char of source) {
+            if (/\d/.test(char)) {
+                sanitized += char;
+                continue;
+            }
+
+            if (allowDecimal && (char === '.' || char === ',') && !separatorUsed) {
+                sanitized += '.';
+                separatorUsed = true;
+            }
+        }
+
+        return `${negative ? '-' : ''}${sanitized}`;
+    };
+
+    const isIncompleteQuantityValue = (value) => {
+        const normalized = String(value ?? '').trim();
+        return ['', '-', '.', ',', '-.', '-,'].includes(normalized);
+    };
+
+    const syncQuantityAssist = (product = null) => {
+        const unit = currentQuantityUnit(product) || 'UND';
+        const allowDecimal = quantityAllowsDecimal(unit);
+        const allowNegative = quantityInputAllowsNegative();
+
+        if (form.cantidad instanceof HTMLInputElement) {
+            form.cantidad.setAttribute('inputmode', allowDecimal ? 'decimal' : 'numeric');
+            form.cantidad.dataset.appVkLayout = 'numeric';
+        }
+
+        if (form.qtyToggle instanceof HTMLButtonElement) {
+            form.qtyToggle.classList.toggle('d-none', !allowNegative);
+            form.qtyToggle.disabled = !allowNegative;
+        }
+
+        if (form.qtyHelp instanceof HTMLElement) {
+            const quantityRule = allowDecimal
+                ? `Unidad ${unit}: admite decimales.`
+                : `Unidad ${unit}: solo cantidades enteras.`;
+            const signRule = allowNegative
+                ? ' En ajuste puedes usar +/- o el boton +/- para cambiar el signo.'
+                : '';
+            form.qtyHelp.textContent = `${quantityRule}${signRule}`;
+        }
+    };
+
+    const normalizeQuantityFieldValue = ({ commit = false } = {}) => {
+        if (!(form.cantidad instanceof HTMLInputElement)) {
+            return '';
+        }
+
+        const unit = currentQuantityUnit();
+        const allowNegative = quantityInputAllowsNegative();
+        const sanitized = sanitizeQuantityDraft(form.cantidad.value, { unit, allowNegative });
+        if (form.cantidad.value !== sanitized) {
+            form.cantidad.value = sanitized;
+        }
+
+        if (!commit || isIncompleteQuantityValue(sanitized)) {
+            return sanitized;
+        }
+
+        const numeric = allowNegative
+            ? toNumber(sanitized, 0)
+            : Math.abs(toNumber(sanitized, 0));
+        const formatted = formatQuantityNumber(numeric, unit, false);
+        form.cantidad.value = formatted;
+        return formatted;
+    };
+
+    const toggleQuantitySign = () => {
+        if (!(form.cantidad instanceof HTMLInputElement) || !quantityInputAllowsNegative()) {
+            return;
+        }
+
+        const currentValue = sanitizeQuantityDraft(form.cantidad.value, {
+            unit: currentQuantityUnit(),
+            allowNegative: true,
+        });
+        form.cantidad.value = currentValue.startsWith('-')
+            ? currentValue.slice(1)
+            : `-${currentValue}`;
+
+        form.cantidad.focus({ preventScroll: true });
+        const cursor = form.cantidad.value.length;
+        if (typeof form.cantidad.setSelectionRange === 'function') {
+            form.cantidad.setSelectionRange(cursor, cursor);
+        }
+        form.cantidad.dispatchEvent(new Event('input', { bubbles: true }));
+    };
 
     const syncQuantityField = (product = null, defaultValue = null) => {
         const type = String(form.tipo?.value || 'entrada');
         configureQuantityInput(form.cantidad, product?.unidad || currentProduct()?.unidad || 'UND', {
             min: type === 'ajuste' ? '-999999999' : '0',
+            allowNegative: type === 'ajuste',
             defaultValue,
             fallbackIntegerPlaceholder: type === 'ajuste' ? '0' : '1',
         });
+        syncQuantityAssist(product);
     };
 
     const syncMoneyFields = ({ cost = null, total = null } = {}) => {
@@ -314,6 +443,176 @@ const initMovimientosModule = (scope = document) => {
         `;
     };
 
+    const detailMetricMarkup = (label, value, note = '') => `
+        <article class="movimientos-detail-metric">
+            <span class="movimientos-detail-metric-label">${e(label)}</span>
+            <strong class="movimientos-detail-metric-value">${e(textOr(value, '-'))}</strong>
+            <p class="movimientos-detail-metric-note mb-0">${e(textOr(note, 'Sin observaciones adicionales.'))}</p>
+        </article>
+    `;
+
+    const detailFieldMarkup = (label, value, { wide = false, raw = false } = {}) => `
+        <div class="movimientos-detail-field${wide ? ' is-wide' : ''}">
+            <span class="movimientos-detail-label">${e(label)}</span>
+            <strong class="movimientos-detail-value">${raw ? String(value || '') : e(textOr(value, '-'))}</strong>
+        </div>
+    `;
+
+    const detailCardMarkup = (title, description, fieldsMarkup, icon) => `
+        <article class="movimientos-detail-card">
+            <div class="movimientos-detail-card-head">
+                <span class="movimientos-detail-card-icon">
+                    <i class="${e(icon || 'bi bi-info-circle')}" aria-hidden="true"></i>
+                </span>
+                <div class="movimientos-detail-card-copy">
+                    <h3 class="movimientos-detail-card-title">${e(title)}</h3>
+                    <p>${e(description)}</p>
+                </div>
+            </div>
+            <div class="movimientos-detail-fields">
+                ${fieldsMarkup}
+            </div>
+        </article>
+    `;
+
+    const movementImpactNote = (type) => {
+        const normalized = String(type || '').trim().toLowerCase();
+        if (normalized === 'entrada') {
+            return 'Incrementa el stock disponible en el almacen seleccionado.';
+        }
+        if (normalized === 'salida') {
+            return 'Descuenta existencias del stock del almacen.';
+        }
+        if (normalized === 'transferencia') {
+            return 'Representa salida del almacen origen para su traslado.';
+        }
+        return 'Ajuste manual que puede sumar o restar existencias segun la cantidad registrada.';
+    };
+
+    const quantityWithUnit = (quantity, unit) => {
+        const numeric = String(quantity ?? '').trim();
+        const suffix = String(unit ?? '').trim();
+        return [numeric, suffix].filter((part) => part !== '').join(' ').trim() || '0';
+    };
+
+    const isPosManagedSalida = (row) => String(row?.tipo || '').trim().toLowerCase() === 'salida';
+    const posManagedSalidaMessage = 'Las salidas de inventario se gestionan desde el POS de venta.';
+    const movementActionButtonsMarkup = (row) => {
+        const movementId = Number(row?.id || 0);
+        const baseView = `
+            <button type="button" class="btn btn-sm master-action-btn master-action-btn-view js-mov-view" data-id="${movementId}" title="Ver detalle" aria-label="Ver detalle">
+                <i class="bi bi-eye" aria-hidden="true"></i>
+            </button>
+        `;
+
+        if (isPosManagedSalida(row)) {
+            return baseView;
+        }
+
+        return `
+            ${baseView}
+            <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-mov-edit" data-id="${movementId}" title="Editar movimiento" aria-label="Editar movimiento">
+                <i class="bi bi-pencil-square" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-mov-delete" data-id="${movementId}" title="Eliminar movimiento" aria-label="Eliminar movimiento">
+                <i class="bi bi-trash3" aria-hidden="true"></i>
+            </button>
+        `;
+    };
+
+    const openDetailModal = (id) => {
+        const row = state.rows.get(Number(id || 0));
+        if (!row || !(detail.body instanceof HTMLElement)) {
+            notify('warning', 'No se encontro el detalle del movimiento seleccionado.');
+            return;
+        }
+
+        const typeLabel = textOr(row.tipo_label, 'Movimiento');
+        const productLabel = [textOr(row.producto_sku, '-'), textOr(row.producto_nombre, 'Sin producto')]
+            .filter((part) => part !== '')
+            .join(' | ');
+
+        if (detail.title instanceof HTMLElement) {
+            detail.title.textContent = `Movimiento #${textOr(row.id, '0')}`;
+        }
+        if (detail.subtitle instanceof HTMLElement) {
+            detail.subtitle.textContent = `${typeLabel} | ${textOr(row.created_at_label, '-')} | ${productLabel}`;
+        }
+
+        const detailSummary = `
+            <div class="movimientos-detail-summary">
+                ${detailMetricMarkup('Impacto en stock', textOr(row.cantidad_label, '0'), movementImpactNote(row.tipo))}
+                ${detailMetricMarkup('Costo unitario', `${textOr(row.moneda, 'VES')} ${textOr(row.costo_unitario_label, '0,00')}`, `Unidad base: ${textOr(row.producto_unidad, 'N/D')}`)}
+                ${detailMetricMarkup('Total movimiento', `${textOr(row.moneda, 'VES')} ${textOr(row.total_label, '0,00')}`, textOr(row.motivo, 'Sin motivo registrado.'))}
+            </div>
+        `;
+
+        const generalCard = detailCardMarkup(
+            'Registro',
+            'Datos de control y trazabilidad del movimiento.',
+            [
+                detailFieldMarkup('Fecha y hora', textOr(row.created_at_label, '-')),
+                detailFieldMarkup('Usuario responsable', textOr(row.usuario_nombre, 'Sistema')),
+                detailFieldMarkup('Tipo de movimiento', statusBadgeMarkup(typeLabel, row.tipo_badge || 'is-neutral'), { raw: true }),
+                detailFieldMarkup('ID interno', String(row.id || 0)),
+                detailFieldMarkup('Motivo', textOr(row.motivo, 'Sin motivo registrado'), { wide: true }),
+                detailFieldMarkup('Referencia', textOr(row.referencia_documento, 'Sin referencia registrada'), { wide: true }),
+            ].join(''),
+            'bi bi-journal-text',
+        );
+
+        const locationCard = detailCardMarkup(
+            'Ubicacion',
+            'Sucursal y almacen impactados por este movimiento.',
+            [
+                detailFieldMarkup('Sucursal', textOr(row.sucursal_nombre, 'Sin sucursal'), { wide: true }),
+                detailFieldMarkup('Codigo sucursal', textOr(row.sucursal_codigo, '-')),
+                detailFieldMarkup('Almacen', textOr(row.almacen_nombre, 'Sin almacen'), { wide: true }),
+                detailFieldMarkup('Codigo almacen', textOr(row.almacen_codigo, '-')),
+                detailFieldMarkup('Estado almacen', statusBadgeMarkup(row.almacen_activo ? 'Activo' : 'Inactivo', row.almacen_activo ? 'is-success' : 'is-danger'), { raw: true, wide: true }),
+            ].join(''),
+            'bi bi-buildings',
+        );
+
+        const productCard = detailCardMarkup(
+            'Producto',
+            'Informacion del item afectado dentro del inventario.',
+            [
+                detailFieldMarkup('Producto', textOr(row.producto_nombre, 'Sin producto'), { wide: true }),
+                detailFieldMarkup('SKU', textOr(row.producto_sku, '-')),
+                detailFieldMarkup('Categoria', textOr(row.categoria_nombre, 'Sin categoria')),
+                detailFieldMarkup('Unidad', textOr(row.producto_unidad, 'N/D')),
+                detailFieldMarkup('Estado producto', statusBadgeMarkup(row.producto_activo ? 'Activo' : 'Inactivo', row.producto_activo ? 'is-success' : 'is-danger'), { raw: true, wide: true }),
+            ].join(''),
+            'bi bi-box-seam',
+        );
+
+        const impactCard = detailCardMarkup(
+            'Impacto',
+            'Resumen numerico del efecto aplicado sobre el stock y la valorizacion.',
+            [
+                detailFieldMarkup('Cantidad registrada', quantityWithUnit(row.cantidad, row.producto_unidad)),
+                detailFieldMarkup('Variacion de stock', textOr(row.cantidad_label, '0')),
+                detailFieldMarkup('Moneda', textOr(row.moneda, 'VES')),
+                detailFieldMarkup('Costo unitario', `${textOr(row.moneda, 'VES')} ${textOr(row.costo_unitario_label, '0,00')}`),
+                detailFieldMarkup('Total', `${textOr(row.moneda, 'VES')} ${textOr(row.total_label, '0,00')}`, { wide: true }),
+            ].join(''),
+            'bi bi-graph-up-arrow',
+        );
+
+        detail.body.innerHTML = `
+            ${detailSummary}
+            <div class="movimientos-detail-grid">
+                ${generalCard}
+                ${locationCard}
+                ${productCard}
+                ${impactCard}
+            </div>
+        `;
+
+        detailModal?.show();
+    };
+
     const renderCards = (rows) => {
         if (!(ui.mobileCards instanceof HTMLElement)) return;
 
@@ -344,13 +643,9 @@ const initMovimientosModule = (scope = document) => {
                     <span class="products-mobile-chip"><i class="bi bi-calculator" aria-hidden="true"></i>${e(row.moneda)} ${e(row.total_label)}</span>
                 </div>
                 <p class="products-mobile-meta mb-2"><i class="bi bi-person" aria-hidden="true"></i>${e(row.usuario_nombre || 'Sistema')}</p>
+                ${isPosManagedSalida(row) ? `<p class="products-mobile-meta mb-2"><i class="bi bi-shop" aria-hidden="true"></i>${e(posManagedSalidaMessage)}</p>` : ''}
                 <div class="master-mobile-card-actions">
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-mov-edit" data-id="${row.id}" title="Editar movimiento" aria-label="Editar movimiento">
-                        <i class="bi bi-pencil-square" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-mov-delete" data-id="${row.id}" title="Eliminar movimiento" aria-label="Eliminar movimiento">
-                        <i class="bi bi-trash3" aria-hidden="true"></i>
-                    </button>
+                    ${movementActionButtonsMarkup(row)}
                 </div>
             </article>
         `).join('');
@@ -385,12 +680,7 @@ const initMovimientosModule = (scope = document) => {
                 <td><span class="stock-value-chip is-highlight">${e(row.moneda)} ${e(row.total_label)}</span></td>
                 <td>${e(row.usuario_nombre || 'Sistema')}</td>
                 <td class="text-end master-actions-col">
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-edit js-mov-edit" data-id="${row.id}" title="Editar movimiento" aria-label="Editar movimiento">
-                        <i class="bi bi-pencil-square" aria-hidden="true"></i>
-                    </button>
-                    <button type="button" class="btn btn-sm master-action-btn master-action-btn-delete js-mov-delete" data-id="${row.id}" title="Eliminar movimiento" aria-label="Eliminar movimiento">
-                        <i class="bi bi-trash3" aria-hidden="true"></i>
-                    </button>
+                    ${movementActionButtonsMarkup(row)}
                 </td>
             </tr>
         `).join('');
@@ -507,8 +797,6 @@ const initMovimientosModule = (scope = document) => {
         if (form.tipoHelp instanceof HTMLElement) {
             if (type === 'entrada') {
                 form.tipoHelp.textContent = 'Entrada: la cantidad se suma al stock.';
-            } else if (type === 'salida') {
-                form.tipoHelp.textContent = 'Salida: la cantidad se descuenta del stock.';
             } else if (type === 'transferencia') {
                 form.tipoHelp.textContent = 'Transferencia: descuenta stock del almacen origen.';
             } else {
@@ -524,6 +812,7 @@ const initMovimientosModule = (scope = document) => {
         }
 
         syncQuantityField();
+        normalizeQuantityFieldValue({ commit: false });
     };
 
     const updateTotal = () => {
@@ -653,6 +942,60 @@ const initMovimientosModule = (scope = document) => {
         state.pickerOpen = true;
     };
 
+    const resetProductTapSelection = () => {
+        productTapSelection.option = null;
+        productTapSelection.identifier = null;
+        productTapSelection.startX = 0;
+        productTapSelection.startY = 0;
+        productTapSelection.moved = false;
+    };
+
+    const resolveProductOption = (target) => {
+        if (!(target instanceof Element)) {
+            return null;
+        }
+
+        const option = target.closest('.js-mov-product-option');
+        return option instanceof HTMLElement ? option : null;
+    };
+
+    const resolveProductOptionFromEvent = (event) => {
+        const direct = resolveProductOption(event?.target);
+        if (direct instanceof HTMLElement) {
+            return direct;
+        }
+
+        if (typeof event?.composedPath === 'function') {
+            const hit = event.composedPath().find((node) => resolveProductOption(node) instanceof HTMLElement);
+            return resolveProductOption(hit);
+        }
+
+        return null;
+    };
+
+    const trackedTouchFromEvent = (event) => {
+        const changedTouches = Array.from(event?.changedTouches || []);
+        if (changedTouches.length === 0) {
+            return null;
+        }
+
+        if (productTapSelection.identifier === null) {
+            return changedTouches[0] || null;
+        }
+
+        return changedTouches.find((touch) => touch.identifier === productTapSelection.identifier) || changedTouches[0] || null;
+    };
+
+    const productTapMoved = (touch) => {
+        if (!(touch && typeof touch.clientX === 'number' && typeof touch.clientY === 'number')) {
+            return productTapSelection.moved;
+        }
+
+        return productTapSelection.moved
+            || Math.abs(touch.clientX - productTapSelection.startX) > productTapThreshold
+            || Math.abs(touch.clientY - productTapSelection.startY) > productTapThreshold;
+    };
+
     const filterProducts = (term) => {
         const query = String(term || '').trim().toLowerCase();
         const items = state.options.productos.map((row) => ({
@@ -697,6 +1040,30 @@ const initMovimientosModule = (scope = document) => {
             `;
         }).join('');
         openProductResults();
+    };
+
+    const selectProductOption = (optionElement, event = null) => {
+        const option = optionElement instanceof HTMLElement ? optionElement : null;
+        if (!option) return false;
+
+        const productId = Number(option.dataset.id || 0);
+        const product = state.productsById.get(productId);
+        if (!product) return false;
+
+        if (event?.cancelable) {
+            event.preventDefault();
+        }
+        if (typeof event?.stopPropagation === 'function') {
+            event.stopPropagation();
+        }
+
+        selectProduct(product, { applyCost: true });
+        closeProductResults();
+        if (form.productoSearch instanceof HTMLInputElement) {
+            form.productoSearch.blur();
+        }
+
+        return true;
     };
 
     const findProductByCode = (rawValue) => {
@@ -801,6 +1168,11 @@ const initMovimientosModule = (scope = document) => {
             return;
         }
 
+        if (isPosManagedSalida(row)) {
+            notify('warning', posManagedSalidaMessage);
+            return;
+        }
+
         try {
             await loadOptions();
         } catch {
@@ -868,9 +1240,17 @@ const initMovimientosModule = (scope = document) => {
         data.append('producto_id', String(form.productoId?.value || ''));
 
         const type = String(form.tipo?.value || 'entrada');
-        const rawQty = toNumber(form.cantidad?.value, 0);
-        const normalizedQty = type === 'ajuste' ? rawQty : Math.abs(rawQty);
-        data.append('cantidad', formatQuantityNumber(normalizedQty, currentProduct()?.unidad || 'UND', false));
+        const rawQty = normalizeQuantityFieldValue({ commit: true });
+        if (isIncompleteQuantityValue(rawQty)) {
+            data.append('cantidad', rawQty);
+        } else if (type === 'ajuste') {
+            data.append('cantidad', rawQty);
+        } else {
+            data.append(
+                'cantidad',
+                formatQuantityNumber(Math.abs(toNumber(rawQty, 0)), currentProduct()?.unidad || 'UND', false),
+            );
+        }
 
         const cost = Math.max(0, toNumber(form.costo?.value, 0));
         data.append('costo_unitario', formatMoneyNumber(cost, false));
@@ -884,6 +1264,7 @@ const initMovimientosModule = (scope = document) => {
     const submitForm = async () => {
         if (!(form.form instanceof HTMLFormElement)) return;
 
+        normalizeQuantityFieldValue({ commit: true });
         clearErrors();
         const id = Number(form.id?.value || 0);
         const isUpdate = id > 0;
@@ -941,6 +1322,10 @@ const initMovimientosModule = (scope = document) => {
         }
 
         const row = state.rows.get(movementId);
+        if (isPosManagedSalida(row)) {
+            notify('warning', posManagedSalidaMessage);
+            return;
+        }
         const confirmed = await confirmWithKeyword({
             title: 'Eliminar movimiento',
             text: `Esta accion revertira el impacto en stock y eliminara el movimiento de ${row?.producto_nombre || 'este producto'}.`,
@@ -1282,6 +1667,12 @@ const initMovimientosModule = (scope = document) => {
             const target = event.target instanceof Element ? event.target : null;
             if (!target) return;
 
+            const viewBtn = target.closest('.js-mov-view');
+            if (viewBtn instanceof HTMLElement) {
+                openDetailModal(Number(viewBtn.dataset.id || 0));
+                return;
+            }
+
             const editBtn = target.closest('.js-mov-edit');
             if (editBtn instanceof HTMLElement) {
                 openEditModal(Number(editBtn.dataset.id || 0));
@@ -1309,8 +1700,22 @@ const initMovimientosModule = (scope = document) => {
         }
 
         if (form.cantidad instanceof HTMLInputElement) {
-            form.cantidad.addEventListener('input', updateTotal);
-            form.cantidad.addEventListener('change', updateTotal);
+            form.cantidad.addEventListener('input', () => {
+                normalizeQuantityFieldValue({ commit: false });
+                updateTotal();
+            });
+            form.cantidad.addEventListener('change', () => {
+                normalizeQuantityFieldValue({ commit: true });
+                updateTotal();
+            });
+            form.cantidad.addEventListener('blur', () => {
+                normalizeQuantityFieldValue({ commit: true });
+                updateTotal();
+            });
+        }
+
+        if (form.qtyToggle instanceof HTMLButtonElement) {
+            form.qtyToggle.addEventListener('click', toggleQuantitySign);
         }
 
         if (form.costo instanceof HTMLInputElement) {
@@ -1348,15 +1753,60 @@ const initMovimientosModule = (scope = document) => {
         }
 
         if (form.productoResults instanceof HTMLElement) {
-            form.productoResults.addEventListener('click', (event) => {
-                const option = event.target instanceof Element ? event.target.closest('.js-mov-product-option') : null;
-                if (!(option instanceof HTMLElement)) return;
-                const productId = Number(option.dataset.id || 0);
-                const product = state.productsById.get(productId);
-                if (!product) return;
-                selectProduct(product, { applyCost: true });
-                closeProductResults();
+            form.productoResults.addEventListener('mousedown', (event) => {
+                const option = resolveProductOptionFromEvent(event);
+                if (!(option instanceof HTMLElement) || !event.cancelable) return;
+                event.preventDefault();
             });
+
+            form.productoResults.addEventListener('touchstart', (event) => {
+                const option = resolveProductOptionFromEvent(event);
+                const touch = trackedTouchFromEvent(event);
+                if (!(option instanceof HTMLElement) || !touch) {
+                    resetProductTapSelection();
+                    return;
+                }
+
+                productTapSelection.option = option;
+                productTapSelection.identifier = touch.identifier;
+                productTapSelection.startX = touch.clientX;
+                productTapSelection.startY = touch.clientY;
+                productTapSelection.moved = false;
+            }, { passive: true });
+
+            form.productoResults.addEventListener('touchmove', (event) => {
+                if (!(productTapSelection.option instanceof HTMLElement)) return;
+                const touch = trackedTouchFromEvent(event);
+                if (!touch) {
+                    productTapSelection.moved = true;
+                    return;
+                }
+
+                if (productTapMoved(touch)) {
+                    productTapSelection.moved = true;
+                }
+            }, { passive: true });
+
+            form.productoResults.addEventListener('touchcancel', () => {
+                resetProductTapSelection();
+            }, { passive: true });
+
+            form.productoResults.addEventListener('click', (event) => {
+                const option = resolveProductOptionFromEvent(event);
+                selectProductOption(option, event);
+            });
+
+            form.productoResults.addEventListener('touchend', (event) => {
+                const touch = trackedTouchFromEvent(event);
+                const option = productTapSelection.option instanceof HTMLElement
+                    ? productTapSelection.option
+                    : resolveProductOptionFromEvent(event);
+                const moved = productTapMoved(touch);
+                resetProductTapSelection();
+
+                if (moved) return;
+                selectProductOption(option, event);
+            }, { passive: false });
         }
 
         document.addEventListener('click', (event) => {
@@ -1427,6 +1877,20 @@ const initMovimientosModule = (scope = document) => {
                 clearErrors();
                 closeProductResults();
                 stopScanner();
+            });
+        }
+
+        if (detailModalEl instanceof HTMLElement) {
+            detailModalEl.addEventListener('hidden.bs.modal', () => {
+                if (detail.title instanceof HTMLElement) {
+                    detail.title.textContent = 'Detalle del movimiento';
+                }
+                if (detail.subtitle instanceof HTMLElement) {
+                    detail.subtitle.textContent = 'Consulta toda la informacion registrada para este movimiento.';
+                }
+                if (detail.body instanceof HTMLElement) {
+                    detail.body.innerHTML = '';
+                }
             });
         }
 
