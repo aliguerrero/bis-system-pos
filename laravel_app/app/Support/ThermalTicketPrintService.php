@@ -3545,19 +3545,7 @@ class ThermalTicketPrintService
      */
     private function resolveEquipoForDocument(?array $equipo, ?array $sale): array
     {
-        if (is_array($equipo) && (int) ($equipo['id'] ?? 0) > 0) {
-            return $equipo;
-        }
-
-        $equipoId = $sale !== null ? (int) ($sale['equipo_id'] ?? 0) : 0;
-        if ($equipoId > 0) {
-            $resolved = $this->equipoRegistry->resolveById($equipoId);
-            if (is_array($resolved)) {
-                return $resolved;
-            }
-        }
-
-        return [
+        $defaults = [
             'id' => null,
             'codigo' => 'POS',
             'nombre' => 'Equipo POS',
@@ -3569,6 +3557,20 @@ class ThermalTicketPrintService
             'ticket_plantilla_codigo' => 'ticket_58mm',
             'cash_close_ticket_plantilla_codigo' => 'cash_close_58mm',
         ];
+
+        if (is_array($equipo) && $equipo !== []) {
+            return array_replace($defaults, $equipo);
+        }
+
+        $equipoId = $sale !== null ? (int) ($sale['equipo_id'] ?? 0) : 0;
+        if ($equipoId > 0) {
+            $resolved = $this->equipoRegistry->resolveById($equipoId);
+            if (is_array($resolved)) {
+                return array_replace($defaults, $resolved);
+            }
+        }
+
+        return $defaults;
     }
 
     /**

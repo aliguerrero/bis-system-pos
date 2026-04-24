@@ -17,10 +17,6 @@
     };
 @endphp
 
-<section class="ventas-hub-header mb-3">
-    <h1 class="page-title mb-0">Centro de ventas</h1>
-</section>
-
 <section
     id="ventas-hub-app"
     class="ventas-hub-layout"

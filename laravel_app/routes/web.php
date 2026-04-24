@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\Auth\DeviceAccessStatusController;
 use App\Http\Controllers\Auth\DeviceRegistrationController;
 use App\Http\Controllers\Clientes\ClienteModuloController;
 use App\Http\Controllers\Configuracion\AlmacenController;
@@ -24,6 +25,7 @@ use App\Http\Controllers\Configuracion\TiendaOnlineOperationsController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Inventario\ComponenteController;
 use App\Http\Controllers\Inventario\EtiquetaController;
+use App\Http\Controllers\Inventario\EquipoMonitorAgentController;
 use App\Http\Controllers\Inventario\EquipoMonitorController;
 use App\Http\Controllers\Inventario\InventarioHubController;
 use App\Http\Controllers\Inventario\MovimientoController;
@@ -32,8 +34,15 @@ use App\Http\Controllers\Inventario\ProveedorController;
 use App\Http\Controllers\Inventario\LectorRemotoController;
 use App\Http\Controllers\Inventario\StockController;
 use App\Http\Controllers\Inventario\TransferenciaController;
+use App\Http\Controllers\Reportes\ReporteFinanzasController;
+use App\Http\Controllers\Reportes\ReporteInventarioController;
+use App\Http\Controllers\Reportes\ReporteVentasController;
 use App\Http\Controllers\Sistema\ModuloController;
 use App\Http\Controllers\Sistema\SectionHubController;
+use App\Http\Controllers\Seguridad\AuditoriaController;
+use App\Http\Controllers\Seguridad\IntentoAccesoController;
+use App\Http\Controllers\Seguridad\RolController;
+use App\Http\Controllers\Seguridad\UsuarioController;
 use App\Http\Controllers\Tienda\TiendaPublicController;
 use App\Http\Controllers\Tienda\TiendaDeliveryController;
 use App\Http\Controllers\Ventas\CarritoWebPosController;
@@ -43,6 +52,7 @@ use App\Http\Controllers\Ventas\HistorialCierreZController;
 use App\Http\Controllers\Ventas\IgtfMovimientoController;
 use App\Http\Controllers\Ventas\NotasCreditoDebitoController;
 use App\Http\Controllers\Ventas\PosAdminRequestController;
+use App\Http\Controllers\Ventas\PosVisualTelemetryController;
 use App\Http\Controllers\Ventas\VentaAdminController;
 use App\Http\Controllers\Ventas\VentasHubController;
 use App\Http\Controllers\Ventas\VentaPanelController;
@@ -64,13 +74,13 @@ Route::prefix('tienda')->group(function (): void {
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
     Route::post('/login', [AuthenticatedSessionController::class, 'store'])
-        ->name('login.store')
-        ->middleware('throttle:6,1');
+        ->name('login.store');
 });
 
 Route::middleware('auth')->group(function (): void {
     Route::get('/registro-equipo', [DeviceRegistrationController::class, 'create'])->name('device.register');
     Route::post('/registro-equipo', [DeviceRegistrationController::class, 'store'])->name('device.register.store');
+    Route::get('/equipo/acceso/estado', [DeviceAccessStatusController::class, 'show'])->name('device.access.status');
 
     Route::middleware('role.access:admin,supervisor,cajero')->group(function (): void {
         Route::get('/inventario/lector-remoto', [LectorRemotoController::class, 'index'])
@@ -134,6 +144,8 @@ Route::middleware('auth')->group(function (): void {
                 ->name('ventas.panel.quick-stock.upsert');
             Route::post('/ventas/reservas/sync', [VentaPanelController::class, 'syncReservations'])->name('ventas.panel.reservas.sync');
             Route::get('/ventas/stock/live', [VentaPanelController::class, 'liveStock'])->name('ventas.panel.stock.live');
+            Route::post('/ventas/equipo/monitor-frame', [PosVisualTelemetryController::class, 'storeFrame'])
+                ->name('ventas.panel.monitor-frame');
             Route::get('/ventas/carritos-web/lista', [CarritoWebPosController::class, 'list'])->name('ventas.carritos-web.list');
             Route::get('/ventas/carritos-web/{carrito}', [CarritoWebPosController::class, 'show'])
                 ->whereNumber('carrito')
@@ -258,34 +270,111 @@ Route::middleware('auth')->group(function (): void {
         ->defaults('modulo', 'servicios-panel')
         ->name('servicios.index');
 
-    Route::get('/clientes/hub', [SectionHubController::class, 'clientes'])->name('clientes.hub.index');
+    Route::get('/clientes/hub', function (\Illuminate\Http\Request $request) {
+        return redirect()->route('clientes.maestro.index', $request->query());
+    })->name('clientes.hub.index');
     Route::get('/seguridad/hub', [SectionHubController::class, 'seguridad'])->name('seguridad.hub.index');
     Route::get('/reportes/hub', [SectionHubController::class, 'reportes'])->name('reportes.hub.index');
     Route::get('/tienda/hub', [SectionHubController::class, 'tienda'])->name('tienda.hub.index');
     Route::get('/configuracion/hub', [SectionHubController::class, 'configuracion'])->name('config.hub.index');
 
-    Route::get('/seguridad/usuarios', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'seguridad-usuarios')
+    Route::get('/seguridad/usuarios', [UsuarioController::class, 'index'])
         ->name('seguridad.usuarios.index');
-    Route::get('/seguridad/roles', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'seguridad-roles')
+    Route::get('/seguridad/usuarios/lista', [UsuarioController::class, 'list'])
+        ->name('seguridad.usuarios.list');
+    Route::get('/seguridad/usuarios/opciones', [UsuarioController::class, 'options'])
+        ->name('seguridad.usuarios.options');
+    Route::post('/seguridad/usuarios', [UsuarioController::class, 'store'])
+        ->name('seguridad.usuarios.store');
+    Route::get('/seguridad/usuarios/{usuario}', [UsuarioController::class, 'show'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.show');
+    Route::put('/seguridad/usuarios/{usuario}', [UsuarioController::class, 'update'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.update');
+    Route::post('/seguridad/usuarios/{usuario}/activar', [UsuarioController::class, 'activate'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.activate');
+    Route::post('/seguridad/usuarios/{usuario}/desactivar', [UsuarioController::class, 'deactivate'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.deactivate');
+    Route::post('/seguridad/usuarios/{usuario}/bloquear', [UsuarioController::class, 'lock'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.lock');
+    Route::post('/seguridad/usuarios/{usuario}/desbloquear', [UsuarioController::class, 'unlock'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.unlock');
+    Route::delete('/seguridad/usuarios/{usuario}', [UsuarioController::class, 'destroy'])
+        ->whereNumber('usuario')
+        ->name('seguridad.usuarios.destroy');
+    Route::get('/seguridad/roles', [RolController::class, 'index'])
         ->name('seguridad.roles.index');
-    Route::get('/seguridad/auditoria', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'seguridad-auditoria')
+    Route::get('/seguridad/roles/lista', [RolController::class, 'list'])
+        ->name('seguridad.roles.list');
+    Route::get('/seguridad/roles/exportar', [RolController::class, 'export'])
+        ->name('seguridad.roles.export');
+    Route::get('/seguridad/roles/{rol}', [RolController::class, 'show'])
+        ->whereNumber('rol')
+        ->name('seguridad.roles.show');
+    Route::get('/seguridad/auditoria', [AuditoriaController::class, 'index'])
         ->name('seguridad.auditoria.index');
-    Route::get('/seguridad/intentos-acceso', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'seguridad-throttle')
+    Route::get('/seguridad/auditoria/opciones', [AuditoriaController::class, 'options'])
+        ->name('seguridad.auditoria.options');
+    Route::get('/seguridad/auditoria/lista', [AuditoriaController::class, 'list'])
+        ->name('seguridad.auditoria.list');
+    Route::get('/seguridad/auditoria/exportar', [AuditoriaController::class, 'export'])
+        ->name('seguridad.auditoria.export');
+    Route::get('/seguridad/auditoria/{evento}', [AuditoriaController::class, 'show'])
+        ->whereNumber('evento')
+        ->name('seguridad.auditoria.show');
+    Route::get('/seguridad/intentos-acceso', [IntentoAccesoController::class, 'index'])
         ->name('seguridad.throttle.index');
+    Route::get('/seguridad/intentos-acceso/lista', [IntentoAccesoController::class, 'list'])
+        ->name('seguridad.throttle.list');
+    Route::get('/seguridad/intentos-acceso/opciones', [IntentoAccesoController::class, 'options'])
+        ->name('seguridad.throttle.options');
+    Route::get('/seguridad/intentos-acceso/exportar', [IntentoAccesoController::class, 'export'])
+        ->name('seguridad.throttle.export');
+    Route::get('/seguridad/intentos-acceso/{intento}', [IntentoAccesoController::class, 'show'])
+        ->whereNumber('intento')
+        ->name('seguridad.throttle.show');
 
-    Route::get('/reportes/ventas', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'reportes-ventas')
+    Route::get('/reportes/ventas', [ReporteVentasController::class, 'index'])
         ->name('reportes.ventas.index');
-    Route::get('/reportes/inventario', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'reportes-inventario')
+    Route::get('/reportes/ventas/opciones', [ReporteVentasController::class, 'options'])
+        ->name('reportes.ventas.options');
+    Route::get('/reportes/ventas/dashboard', [ReporteVentasController::class, 'dashboard'])
+        ->name('reportes.ventas.dashboard');
+    Route::get('/reportes/ventas/lista', [ReporteVentasController::class, 'list'])
+        ->name('reportes.ventas.list');
+    Route::get('/reportes/ventas/preview', [ReporteVentasController::class, 'preview'])
+        ->name('reportes.ventas.preview');
+    Route::post('/reportes/ventas/pdf', [ReporteVentasController::class, 'pdf'])
+        ->name('reportes.ventas.pdf');
+    Route::get('/reportes/inventario', [ReporteInventarioController::class, 'index'])
         ->name('reportes.inventario.index');
-    Route::get('/reportes/finanzas', [ModuloController::class, 'index'])
-        ->defaults('modulo', 'reportes-finanzas')
+    Route::get('/reportes/inventario/opciones', [ReporteInventarioController::class, 'options'])
+        ->name('reportes.inventario.options');
+    Route::get('/reportes/inventario/dashboard', [ReporteInventarioController::class, 'dashboard'])
+        ->name('reportes.inventario.dashboard');
+    Route::get('/reportes/inventario/lista', [ReporteInventarioController::class, 'list'])
+        ->name('reportes.inventario.list');
+    Route::get('/reportes/inventario/preview', [ReporteInventarioController::class, 'preview'])
+        ->name('reportes.inventario.preview');
+    Route::post('/reportes/inventario/pdf', [ReporteInventarioController::class, 'pdf'])
+        ->name('reportes.inventario.pdf');
+    Route::get('/reportes/finanzas', [ReporteFinanzasController::class, 'index'])
         ->name('reportes.finanzas.index');
+    Route::get('/reportes/finanzas/opciones', [ReporteFinanzasController::class, 'options'])
+        ->name('reportes.finanzas.options');
+    Route::get('/reportes/finanzas/dashboard', [ReporteFinanzasController::class, 'dashboard'])
+        ->name('reportes.finanzas.dashboard');
+    Route::get('/reportes/finanzas/lista', [ReporteFinanzasController::class, 'list'])
+        ->name('reportes.finanzas.list');
+    Route::get('/reportes/finanzas/preview', [ReporteFinanzasController::class, 'preview'])
+        ->name('reportes.finanzas.preview');
+    Route::post('/reportes/finanzas/pdf', [ReporteFinanzasController::class, 'pdf'])
+        ->name('reportes.finanzas.pdf');
 
     Route::get('/inventario', [InventarioHubController::class, 'index'])->name('inventario.index');
     Route::get('/inventario/tab-content/{tab}', [InventarioHubController::class, 'tabContent'])
@@ -408,24 +497,104 @@ Route::middleware('auth')->group(function (): void {
         ->name('inventario.equipos-monitor.index');
     Route::get('/inventario/equipos-monitor/lista', [EquipoMonitorController::class, 'list'])
         ->name('inventario.equipos-monitor.list');
+    Route::get('/inventario/equipos-monitor/agente', [EquipoMonitorAgentController::class, 'index'])
+        ->name('inventario.equipos-monitor.agent');
+    Route::get('/inventario/equipos-monitor/agente/sesiones', [EquipoMonitorAgentController::class, 'pending'])
+        ->name('inventario.equipos-monitor.agent.sessions');
+    Route::post('/inventario/equipos-monitor/agente/sesiones/{session}/offer', [EquipoMonitorAgentController::class, 'offer'])
+        ->name('inventario.equipos-monitor.agent.offer');
+    Route::post('/inventario/equipos-monitor/agente/sesiones/{session}/host-candidate', [EquipoMonitorAgentController::class, 'hostCandidate'])
+        ->name('inventario.equipos-monitor.agent.host-candidate');
+    Route::post('/inventario/equipos-monitor/agente/sesiones/{session}/close', [EquipoMonitorAgentController::class, 'close'])
+        ->name('inventario.equipos-monitor.agent.close');
+    Route::get('/inventario/equipos-monitor/{equipo}', [EquipoMonitorController::class, 'show'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.show');
+    Route::get('/inventario/equipos-monitor/{equipo}/pantalla', [EquipoMonitorController::class, 'frame'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.frame');
+    Route::post('/inventario/equipos-monitor/{equipo}/stream', [EquipoMonitorController::class, 'createStream'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.stream.create');
+    Route::get('/inventario/equipos-monitor/{equipo}/stream/{session}', [EquipoMonitorController::class, 'showStream'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.stream.show');
+    Route::post('/inventario/equipos-monitor/{equipo}/stream/{session}/answer', [EquipoMonitorController::class, 'answerStream'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.stream.answer');
+    Route::post('/inventario/equipos-monitor/{equipo}/stream/{session}/viewer-candidate', [EquipoMonitorController::class, 'viewerCandidate'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.stream.viewer-candidate');
+    Route::post('/inventario/equipos-monitor/{equipo}/stream/{session}/close', [EquipoMonitorController::class, 'closeStream'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.stream.close');
     Route::patch('/inventario/equipos-monitor/{equipo}/nombre', [EquipoMonitorController::class, 'updateName'])
         ->whereNumber('equipo')
         ->name('inventario.equipos-monitor.rename');
+    Route::post('/inventario/equipos-monitor/{equipo}/bloquear', [EquipoMonitorController::class, 'block'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.block');
+    Route::post('/inventario/equipos-monitor/{equipo}/desbloquear', [EquipoMonitorController::class, 'unblock'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.unblock');
+    Route::delete('/inventario/equipos-monitor/{equipo}', [EquipoMonitorController::class, 'destroy'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.destroy');
+    Route::post('/inventario/equipos-monitor/{equipo}/terminal', [EquipoMonitorController::class, 'terminal'])
+        ->whereNumber('equipo')
+        ->name('inventario.equipos-monitor.terminal');
+    Route::get('/clientes/opciones', [ClienteModuloController::class, 'options'])
+        ->name('clientes.options');
+    Route::get('/clientes/lista', [ClienteModuloController::class, 'list'])
+        ->name('clientes.list');
+    Route::get('/clientes/ventas/{venta}/ticket-termico', [ClienteModuloController::class, 'saleBrowserPrint'])
+        ->whereNumber('venta')
+        ->name('clientes.sales.print');
+    Route::post('/clientes/ventas/{venta}/imprimir', [ClienteModuloController::class, 'salePrint'])
+        ->whereNumber('venta')
+        ->name('clientes.sales.dispatch');
+    Route::post('/clientes', [ClienteModuloController::class, 'store'])
+        ->name('clientes.store');
     Route::get('/clientes', [ClienteModuloController::class, 'index'])
-        ->defaults('modulo', 'maestro')
         ->name('clientes.maestro.index');
-    Route::get('/clientes/ventas', [ClienteModuloController::class, 'index'])
-        ->defaults('modulo', 'ventas')
-        ->name('clientes.ventas.index');
-    Route::get('/clientes/pagos', [ClienteModuloController::class, 'index'])
-        ->defaults('modulo', 'pagos')
-        ->name('clientes.pagos.index');
-    Route::get('/clientes/documentos-fiscales', [ClienteModuloController::class, 'index'])
-        ->defaults('modulo', 'documentos')
-        ->name('clientes.documentos.index');
-    Route::get('/clientes/notas', [ClienteModuloController::class, 'index'])
-        ->defaults('modulo', 'notas')
-        ->name('clientes.notas.index');
+    Route::get('/clientes/ventas', function (\Illuminate\Http\Request $request) {
+        return redirect()->route('clientes.maestro.index', array_merge($request->query(), ['focus' => 'compras']));
+    })->name('clientes.ventas.index');
+    Route::get('/clientes/pagos', function (\Illuminate\Http\Request $request) {
+        return redirect()->route('clientes.maestro.index', array_merge($request->query(), ['focus' => 'pagos']));
+    })->name('clientes.pagos.index');
+    Route::get('/clientes/documentos-fiscales', function (\Illuminate\Http\Request $request) {
+        return redirect()->route('clientes.maestro.index', array_merge($request->query(), ['focus' => 'compras']));
+    })->name('clientes.documentos.index');
+    Route::get('/clientes/notas', function (\Illuminate\Http\Request $request) {
+        return redirect()->route('clientes.maestro.index', array_merge($request->query(), ['focus' => 'compras']));
+    })->name('clientes.notas.index');
+    Route::get('/clientes/{cliente}', [ClienteModuloController::class, 'show'])
+        ->whereNumber('cliente')
+        ->name('clientes.show');
+    Route::put('/clientes/{cliente}', [ClienteModuloController::class, 'update'])
+        ->whereNumber('cliente')
+        ->name('clientes.update');
+    Route::post('/clientes/{cliente}/estado', [ClienteModuloController::class, 'toggleState'])
+        ->whereNumber('cliente')
+        ->name('clientes.state');
+    Route::get('/clientes/{cliente}/compras', [ClienteModuloController::class, 'sales'])
+        ->whereNumber('cliente')
+        ->name('clientes.sales');
+    Route::get('/clientes/{cliente}/creditos', [ClienteModuloController::class, 'credits'])
+        ->whereNumber('cliente')
+        ->name('clientes.credits');
+    Route::get('/clientes/{cliente}/pagos', [ClienteModuloController::class, 'payments'])
+        ->whereNumber('cliente')
+        ->name('clientes.payments');
+    Route::get('/clientes/{cliente}/compras/{venta}', [ClienteModuloController::class, 'saleShow'])
+        ->whereNumber('cliente')
+        ->whereNumber('venta')
+        ->name('clientes.sales.show');
+    Route::get('/clientes/{cliente}/creditos/{credito}', [ClienteModuloController::class, 'creditShow'])
+        ->whereNumber('cliente')
+        ->whereNumber('credito')
+        ->name('clientes.credits.show');
 
     Route::get('/configuracion/sucursales', [SucursalController::class, 'index'])->name('config.sucursales.index');
     Route::get('/configuracion/sucursales/lista', [SucursalController::class, 'list'])->name('config.sucursales.list');

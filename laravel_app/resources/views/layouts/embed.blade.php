@@ -30,7 +30,31 @@
         @endif
     @endif
 </head>
-<body class="app-body app-body-embed" data-pos-theme-scope="1">
+@php
+    $embedLogoutAction = auth()->check() ? route('logout') : '';
+    $embedDeviceAccessDirective = request()->attributes->get('pos_equipo_access_directive');
+    $embedDeviceAccessStatus = is_array($embedDeviceAccessDirective) ? trim((string) ($embedDeviceAccessDirective['status'] ?? '')) : '';
+    $embedDeviceAccessTitle = is_array($embedDeviceAccessDirective) ? trim((string) ($embedDeviceAccessDirective['title'] ?? '')) : '';
+    $embedDeviceAccessMessage = is_array($embedDeviceAccessDirective) ? trim((string) ($embedDeviceAccessDirective['message'] ?? '')) : '';
+    $embedDeviceAccessCountdown = is_array($embedDeviceAccessDirective) ? (int) ($embedDeviceAccessDirective['countdown'] ?? 0) : 0;
+@endphp
+<body
+    class="app-body app-body-embed"
+    data-pos-theme-scope="1"
+    data-equipo-monitor-global-enabled="{{ auth()->check() ? '1' : '0' }}"
+    data-equipo-monitor-agent-sessions-url="{{ auth()->check() ? route('inventario.equipos-monitor.agent.sessions') : '' }}"
+    data-equipo-monitor-agent-offer-template="{{ auth()->check() ? route('inventario.equipos-monitor.agent.offer', ['session' => '__ID__']) : '' }}"
+    data-equipo-monitor-agent-host-candidate-template="{{ auth()->check() ? route('inventario.equipos-monitor.agent.host-candidate', ['session' => '__ID__']) : '' }}"
+    data-equipo-monitor-agent-close-template="{{ auth()->check() ? route('inventario.equipos-monitor.agent.close', ['session' => '__ID__']) : '' }}"
+    data-device-access-guard-enabled="{{ auth()->check() ? '1' : '0' }}"
+    data-device-access-status-url="{{ auth()->check() ? route('device.access.status') : '' }}"
+    data-device-access-login-url="{{ route('login') }}"
+    data-device-access-logout-url="{{ $embedLogoutAction }}"
+    data-device-access-initial-status="{{ $embedDeviceAccessStatus }}"
+    data-device-access-initial-title="{{ $embedDeviceAccessTitle }}"
+    data-device-access-initial-message="{{ $embedDeviceAccessMessage }}"
+    data-device-access-initial-countdown="{{ $embedDeviceAccessCountdown > 0 ? $embedDeviceAccessCountdown : '' }}"
+>
     <main class="app-content app-content-embed @yield('content_class')">
         @yield('content')
     </main>

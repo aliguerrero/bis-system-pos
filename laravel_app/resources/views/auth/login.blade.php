@@ -8,10 +8,26 @@
 <div class="auth-layout">
     <section class="auth-form-panel auth-form-panel-single">
         <div class="auth-login-card">
-            <div class="auth-login-logo">
-                <img src="{{ asset('assets/images/logo_bis.png') }}" alt="Logo BIS">
+            <div class="auth-login-head">
+                <div class="auth-login-logo">
+                    <img src="{{ asset('assets/images/logo_bis.png') }}" alt="Logo BIS">
+                </div>
+                <button
+                    type="button"
+                    class="btn auth-theme-toggle js-auth-theme-toggle"
+                    title="Cambiar tema"
+                    aria-label="Cambiar tema"
+                    aria-pressed="false"
+                >
+                    <i class="bi bi-moon-stars" aria-hidden="true"></i>
+                </button>
             </div>
-            <h2 class="auth-login-title">Iniciar sesion</h2>
+
+            <div class="auth-login-copy">
+                <span class="auth-login-kicker">Acceso seguro</span>
+                <h1 class="auth-login-title">Iniciar sesion</h1>
+                <p class="auth-login-subtitle">Continua con tu usuario autorizado para entrar al sistema.</p>
+            </div>
 
             <form method="post" action="{{ $loginAction }}" novalidate>
                 @csrf
@@ -26,7 +42,7 @@
                         autocomplete="username"
                         required
                         maxlength="255"
-                        placeholder="admin@example.com o admin"
+                        placeholder="usuario@empresa.com o usuario"
                     >
                     @error('login')
                         <div class="invalid-feedback d-block">{{ $message }}</div>
@@ -45,7 +61,7 @@
                             required
                             minlength="8"
                             maxlength="255"
-                            placeholder="********"
+                            placeholder="Ingresa tu contrasena"
                         >
                         <button
                             type="button"
@@ -76,6 +92,11 @@
 
                 <button class="btn auth-submit-btn w-100" type="submit">Entrar al panel</button>
             </form>
+
+            <div class="auth-login-foot">
+                <span><i class="bi bi-shield-check" aria-hidden="true"></i> Sesion protegida</span>
+                <span><i class="bi bi-display" aria-hidden="true"></i> Equipo controlado</span>
+            </div>
         </div>
     </section>
 </div>

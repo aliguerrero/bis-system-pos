@@ -1,5 +1,52 @@
 const passwordToggles = document.querySelectorAll('.js-password-toggle');
+const authThemeToggles = document.querySelectorAll('.js-auth-theme-toggle');
 const registrationRedirectBridge = document.querySelector('[data-device-registration-redirect]');
+const authThemeStorageKey = 'bis_pos_theme_dark_v1';
+
+const isAuthScreen = () => document.body instanceof HTMLBodyElement && document.body.classList.contains('auth-body');
+
+const readAuthThemePreference = () => {
+    try {
+        return window.localStorage.getItem(authThemeStorageKey) === '1';
+    } catch {
+        return false;
+    }
+};
+
+const applyAuthThemePreference = (enabled, options = {}) => {
+    if (!isAuthScreen()) {
+        return;
+    }
+
+    const active = Boolean(enabled);
+    document.body.classList.toggle('is-pos-dark-mode', active);
+    document.documentElement.classList.toggle('is-pos-dark-mode', active);
+
+    if (options.persist) {
+        try {
+            window.localStorage.setItem(authThemeStorageKey, active ? '1' : '0');
+        } catch {
+            // Ignore storage failures; the visual state was already applied.
+        }
+    }
+
+    authThemeToggles.forEach((button) => {
+        if (!(button instanceof HTMLButtonElement)) {
+            return;
+        }
+
+        const icon = button.querySelector('i');
+        const label = active ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro';
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        button.setAttribute('aria-label', label);
+        button.setAttribute('title', label);
+
+        if (icon instanceof HTMLElement) {
+            icon.classList.toggle('bi-moon-stars', !active);
+            icon.classList.toggle('bi-sun', active);
+        }
+    });
+};
 
 const normalizePath = (value) => {
     const trimmed = String(value || '').trim();
@@ -131,6 +178,23 @@ const normalizeFormAction = (selector, routePath) => {
 
 normalizeFormAction('.auth-login-card form', '/login');
 normalizeFormAction('.device-registration-form', '/registro-equipo');
+applyAuthThemePreference(readAuthThemePreference(), { persist: false });
+
+if (authThemeToggles.length > 0) {
+    authThemeToggles.forEach((button) => {
+        if (!(button instanceof HTMLButtonElement)) {
+            return;
+        }
+
+        button.addEventListener('click', () => {
+            const nextValue = !document.documentElement.classList.contains('is-pos-dark-mode');
+            applyAuthThemePreference(nextValue, { persist: true });
+            window.dispatchEvent(new CustomEvent('bis:pos-theme-change', {
+                detail: { enabled: nextValue },
+            }));
+        });
+    });
+}
 
 document.querySelectorAll('.js-confirm-logout').forEach((form) => {
     if (!(form instanceof HTMLFormElement)) {

@@ -18,15 +18,17 @@
     $sectionIndexUrl = $sectionRoute !== '' ? route($sectionRoute) : request()->url();
 @endphp
 
-<section class="page-hero">
-    <div>
-        <p class="page-kicker mb-2">{{ $section['kicker'] ?? 'Modulo' }}</p>
-        <h1 class="page-title mb-2">{{ $section['title'] ?? 'Centro de modulo' }}</h1>
-        <p class="page-description mb-0">
-            {{ $section['description'] ?? 'Gestion centralizada por pestanas sin recargar la vista principal.' }}
-        </p>
-    </div>
-</section>
+@unless (in_array($sectionKey, ['seguridad', 'reportes'], true))
+    <section class="page-hero">
+        <div>
+            <p class="page-kicker mb-2">{{ $section['kicker'] ?? 'Modulo' }}</p>
+            <h1 class="page-title mb-2">{{ $section['title'] ?? 'Centro de modulo' }}</h1>
+            <p class="page-description mb-0">
+                {{ $section['description'] ?? 'Gestion centralizada por pestanas sin recargar la vista principal.' }}
+            </p>
+        </div>
+    </section>
+@endunless
 
 <section
     id="{{ $sectionKey }}-hub-app"

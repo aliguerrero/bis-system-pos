@@ -170,7 +170,7 @@ hubRoots.forEach((hubRoot) => {
 
     const isModalOnlyPresentation = (modal) => modal instanceof HTMLElement
         && modal.matches(
-            '#ventasNotaCreateModal, .ventas-notas-modal, #ventasIgtfDetailModal, .ventas-igtf-modal, #productoModal, #productoEtiquetasModal, #productoScannerModal, #productoVistaModal, #productoWhatsappModal, #componenteModal, #componentesDetalleModal, #componenteScannerModal, #stockModal, #stockScannerModal, #movimientoModal, #movimientoDetalleModal, #movScannerModal, #transferenciaModal, #transferScannerModal, #proveedorModal, #proveedorProductosModal, #proveedorScannerModal, #etiquetasScannerModal'
+            '#ventasNotaCreateModal, .ventas-notas-modal, #ventasIgtfDetailModal, .ventas-igtf-modal, #productoModal, #productoEtiquetasModal, #productoScannerModal, #productoVistaModal, #productoWhatsappModal, #componenteModal, #componentesDetalleModal, #componenteScannerModal, #stockModal, #stockScannerModal, #movimientoModal, #movimientoDetalleModal, #movScannerModal, #transferenciaModal, #transferScannerModal, #proveedorModal, #proveedorProductosModal, #proveedorScannerModal, #etiquetasScannerModal, #securityUserModal, #securityUserDetailModal, #securityUserScannerModal, #securityRoleDetailModal, #securityRoleScannerModal, #securityAuditDetailModal, #securityAuditScannerModal, #securityAttemptDetailModal, #securityAttemptScannerModal, #equipoNameModal, #equipoDetailModal, #equiposLiveModal, #equipoScannerModal'
         );
 
     const setFrameModalOnlyPresentation = (frame, active) => {

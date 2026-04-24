@@ -59,6 +59,7 @@ class EnsureDeviceIsRegistered
         if (!empty($token)) {
             $request->headers->set(PosEquipoRegistry::HEADER_NAME, $token);
             $equipo = $this->equipoRegistry->resolve($request);
+            $accessDirective = $request->attributes->get('pos_equipo_access_directive');
 
             if ($equipo !== null && ($equipo['activo'] ?? false) === true) {
                 if ($isPending) {
@@ -74,6 +75,16 @@ class EnsureDeviceIsRegistered
                 if ($isDeviceRegisterRoute) {
                     return redirect()->to($this->userAccess->resolveLandingUrlForUser($request->user()));
                 }
+
+                return $next($request);
+            }
+
+            if (is_array($accessDirective) || ($accessDirective = $this->equipoRegistry->resolveAccessDirective($request)) !== null) {
+                $request->session()->forget([
+                    'device_registration_pending',
+                    'device_registration_passkey',
+                    'device_registration_bootstrap_pending',
+                ]);
 
                 return $next($request);
             }

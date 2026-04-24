@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 class PosEquipoRegistry
 {
@@ -17,6 +18,9 @@ class PosEquipoRegistry
     public const MODE_PERMANENTE = 'permanente';
     public const MODE_INVITADO = 'invitado';
     public const HEARTBEAT_ACTIVE_SECONDS = 140;
+    public const ACCESS_LOCK_COUNTDOWN_SECONDS = 10;
+    private const ACCESS_DIRECTIVE_CACHE_PREFIX = 'pos_equipo_access_directive:';
+    private const ACCESS_DIRECTIVE_TTL_SECONDS = 1800;
 
     public function extractToken(Request $request): ?string
     {
@@ -56,13 +60,12 @@ class PosEquipoRegistry
 
         $columns = array_flip(Schema::getColumnListing('pos_equipos'));
         $tokenHash = hash('sha256', $token);
-        
+
         $existing = $this->findByTokenHash($tokenHash, $columns);
         if ($existing !== null) {
-            $isDeleted = isset($columns['eliminado_en']) && $existing['eliminado_en'] !== null;
-            $isActive = !isset($columns['activo']) || (bool) ($existing['activo'] ?? true);
-            if (!$isActive && !$isDeleted) {
-                $request->attributes->set('pos_equipo_inactivo', true);
+            $directive = $this->resolveAccessDirectiveForEquipo($existing, $tokenHash);
+            if ($directive !== null) {
+                $this->applyAccessDirectiveToRequest($request, $directive);
                 return null;
             }
             $resolved = $this->resolveById((int) $existing['id']);
@@ -73,10 +76,103 @@ class PosEquipoRegistry
                 return null;
             }
 
-            return $resolved;
+            return $this->refreshPresenceForExistingEquipo($request, $resolved, $columns);
+        }
+
+        $directive = $this->resolveCachedAccessDirective($tokenHash);
+        if ($directive !== null) {
+            $this->applyAccessDirectiveToRequest($request, $directive);
+            return null;
         }
 
         return null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function resolveAccessDirective(Request $request): ?array
+    {
+        $token = $this->extractToken($request);
+        if ($token === null) {
+            return null;
+        }
+
+        $directive = $this->resolveAccessDirectiveForTokenHash(hash('sha256', $token));
+        if ($directive !== null) {
+            $this->applyAccessDirectiveToRequest($request, $directive);
+        }
+
+        return $directive;
+    }
+
+    public function queueAccessDirectiveForEquipo(
+        int $equipoId,
+        string $status,
+        ?string $message = null,
+        ?string $title = null,
+        int $countdown = self::ACCESS_LOCK_COUNTDOWN_SECONDS
+    ): void {
+        if ($equipoId <= 0 || !Schema::hasTable('pos_equipos') || !Schema::hasColumn('pos_equipos', 'token_hash')) {
+            return;
+        }
+
+        $row = DB::table('pos_equipos')
+            ->where('id', '=', $equipoId)
+            ->first(['id', 'codigo', 'nombre', 'nombre_visible', 'token_hash']);
+        if ($row === null) {
+            return;
+        }
+
+        $tokenHash = trim((string) ($row->token_hash ?? ''));
+        $normalizedStatus = $this->normalizeAccessDirectiveStatus($status);
+        if ($tokenHash === '' || $normalizedStatus === null) {
+            return;
+        }
+
+        $equipoNombre = trim((string) ($row->nombre_visible ?? ''));
+        if ($equipoNombre === '') {
+            $equipoNombre = trim((string) ($row->nombre ?? ''));
+        }
+
+        $payload = [
+            'status' => $normalizedStatus,
+            'reason' => $normalizedStatus,
+            'title' => trim((string) $title) !== ''
+                ? trim((string) $title)
+                : $this->defaultAccessDirectiveTitle($normalizedStatus),
+            'message' => trim((string) $message) !== ''
+                ? trim((string) $message)
+                : $this->defaultAccessDirectiveMessage($normalizedStatus),
+            'countdown' => max(1, $countdown),
+            'equipo_id' => (int) $row->id,
+            'equipo_codigo' => trim((string) ($row->codigo ?? '')) ?: null,
+            'equipo_nombre' => $equipoNombre !== '' ? $equipoNombre : null,
+            'created_at' => now()->format('Y-m-d H:i:s'),
+            'expires_at' => now()->addSeconds(self::ACCESS_DIRECTIVE_TTL_SECONDS)->format('Y-m-d H:i:s'),
+        ];
+
+        $this->safeWriteAccessDirectivePayload(
+            $this->buildAccessDirectiveCacheKey($tokenHash),
+            $payload,
+            self::ACCESS_DIRECTIVE_TTL_SECONDS
+        );
+    }
+
+    public function clearAccessDirectiveForEquipo(int $equipoId): void
+    {
+        if ($equipoId <= 0 || !Schema::hasTable('pos_equipos') || !Schema::hasColumn('pos_equipos', 'token_hash')) {
+            return;
+        }
+
+        $tokenHash = trim((string) DB::table('pos_equipos')
+            ->where('id', '=', $equipoId)
+            ->value('token_hash'));
+        if ($tokenHash === '') {
+            return;
+        }
+
+        $this->safeForgetAccessDirectivePayload($this->buildAccessDirectiveCacheKey($tokenHash));
     }
 
     /**
@@ -182,7 +278,7 @@ class PosEquipoRegistry
         }
 
         $newToken = bin2hex(random_bytes(32));
-        $update = $this->buildPresenceUpdate($request, $columns);
+        $update = $this->buildPresenceUpdate($request, $columns, is_array($candidate['meta_json'] ?? null) ? $candidate['meta_json'] : null);
         $update['token_hash'] = hash('sha256', $newToken);
         if (isset($columns['owner_user_id']) && $ownerUserId !== null && $ownerUserId > 0) {
             $update['owner_user_id'] = $ownerUserId;
@@ -231,7 +327,8 @@ class PosEquipoRegistry
         $userAgent = Str::limit((string) $request->userAgent(), 120, '');
         $platform = $this->detectPlatform($userAgent);
         $browser = $this->detectBrowser($userAgent);
-        $ip = Str::limit((string) $request->ip(), 45, '');
+        $network = $this->resolveObservedNetworkContext($request);
+        $ip = Str::limit((string) ($network['best_ip'] ?? ''), 45, '');
 
         if ($userAgent === '' && $platform === null && $browser === null && $ip === '') {
             return [];
@@ -422,10 +519,11 @@ class PosEquipoRegistry
             }
         }
 
+        $network = $this->resolveObservedNetworkContext($request);
         $payload = [
             'session_id' => $sessionId,
             'updated_at' => $nowTs,
-            'ip' => Str::limit((string) $request->ip(), 45, ''),
+            'ip' => Str::limit((string) ($network['best_ip'] ?? ''), 45, ''),
             'ua_hash' => hash('sha256', Str::limit((string) $request->userAgent(), 160, '')),
         ];
         $this->safeWriteSessionLockPayload($cacheKey, $payload, $lockSeconds);
@@ -452,7 +550,8 @@ class PosEquipoRegistry
         }
 
         $lockedIp = trim((string) ($existingPayload['ip'] ?? ''));
-        $currentIp = Str::limit((string) $request->ip(), 45, '');
+        $network = $this->resolveObservedNetworkContext($request);
+        $currentIp = Str::limit((string) ($network['best_ip'] ?? ''), 45, '');
 
         if ($lockedIp === '' || $currentIp === '') {
             return true;
@@ -633,14 +732,13 @@ class PosEquipoRegistry
         }
 
         if ($existing !== null) {
-            $isDeleted = isset($columns['eliminado_en']) && $existing['eliminado_en'] !== null;
-            $isActive = !isset($columns['activo']) || (bool) ($existing['activo'] ?? true);
-            if (!$isActive && !$isDeleted) {
-                $request->attributes->set('pos_equipo_inactivo', true);
+            $directive = $this->resolveAccessDirectiveForEquipo($existing, $tokenHash);
+            if ($directive !== null) {
+                $this->applyAccessDirectiveToRequest($request, $directive);
                 return null;
             }
 
-            $update = $this->buildPresenceUpdate($request, $columns);
+            $update = $this->buildPresenceUpdate($request, $columns, is_array($existing['meta_json'] ?? null) ? $existing['meta_json'] : null);
             $update['token_hash'] = $tokenHash; // Actualizamos el token siempre (importante si se encontró por nombre)
             
             if (isset($columns['owner_user_id']) && $ownerUserId !== null) {
@@ -683,7 +781,7 @@ class PosEquipoRegistry
             if (isset($columns['registrado_en']) && ($existing['registrado_en'] ?? null) === null) {
                 $update['registrado_en'] = now();
             }
-            if (isset($columns['eliminado_en']) && $isDeleted) {
+            if (isset($columns['eliminado_en']) && ($existing['eliminado_en'] ?? null) !== null) {
                 $update['eliminado_en'] = null;
             }
             if (isset($columns['activo'])) {
@@ -747,11 +845,13 @@ class PosEquipoRegistry
         if (isset($columns['navegador'])) {
             $payload['navegador'] = $this->detectBrowser((string) $request->userAgent());
         }
+        $network = $this->resolveObservedNetworkContext($request);
         if (isset($columns['host_hint'])) {
-            $payload['host_hint'] = Str::limit((string) $request->getHost(), 120, '');
+            $payload['host_hint'] = Str::limit((string) ($network['host'] ?? $request->getHost()), 120, '');
         }
-        if (isset($columns['ip_ultima'])) {
-            $payload['ip_ultima'] = Str::limit((string) $request->ip(), 45, '');
+        $bestIp = Str::limit((string) ($network['best_ip'] ?? ''), 45, '');
+        if (isset($columns['ip_ultima']) && $bestIp !== '') {
+            $payload['ip_ultima'] = $bestIp;
         }
         if (isset($columns['activo'])) {
             $payload['activo'] = 1;
@@ -770,6 +870,12 @@ class PosEquipoRegistry
         }
         if (isset($columns['eliminado_en'])) {
             $payload['eliminado_en'] = null;
+        }
+        if (isset($columns['meta_json'])) {
+            $payload['meta_json'] = json_encode(
+                $this->mergePresenceMeta([], $network),
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            );
         }
 
         $insert = array_intersect_key($payload, $columns);
@@ -1114,6 +1220,9 @@ class PosEquipoRegistry
                 if (isset($columns['host_hint'])) {
                     $builder->orWhere('e.host_hint', 'like', '%' . $search . '%');
                 }
+                if (isset($columns['ip_ultima'])) {
+                    $builder->orWhere('e.ip_ultima', 'like', '%' . $search . '%');
+                }
             });
         }
 
@@ -1130,6 +1239,19 @@ class PosEquipoRegistry
             'e.ultimo_acceso_at',
         ];
         foreach ([
+            'usa_caja_registradora',
+            'apertura_automatica',
+            'integracion_driver',
+            'usa_impresora_termica',
+            'impresora_driver',
+            'impresora_nombre',
+            'impresora_host',
+            'impresora_puerto',
+            'impresora_ancho_mm',
+            'ticket_plantilla_codigo',
+            'cash_close_ticket_plantilla_codigo',
+            'cash_close_auto_print',
+            'cash_close_report_mode',
             'nombre_visible',
             'tipo_registro',
             'owner_user_id',
@@ -1143,6 +1265,7 @@ class PosEquipoRegistry
             'estado',
             'registrado_en',
             'ultimo_heartbeat_at',
+            'eliminado_en',
             'meta_json',
         ] as $column) {
             if (isset($columns[$column])) {
@@ -1232,8 +1355,9 @@ class PosEquipoRegistry
      * @param  array<string, int>  $columns
      * @return array<string, mixed>
      */
-    private function buildPresenceUpdate(Request $request, array $columns): array
+    private function buildPresenceUpdate(Request $request, array $columns, ?array $existingMeta = null): array
     {
+        $network = $this->resolveObservedNetworkContext($request);
         $update = [];
         if (isset($columns['ultimo_acceso_at'])) {
             $update['ultimo_acceso_at'] = now();
@@ -1251,16 +1375,504 @@ class PosEquipoRegistry
             $update['navegador'] = $this->detectBrowser((string) $request->userAgent());
         }
         if (isset($columns['host_hint'])) {
-            $update['host_hint'] = Str::limit((string) $request->getHost(), 120, '');
+            $update['host_hint'] = Str::limit((string) ($network['host'] ?? $request->getHost()), 120, '');
         }
-        if (isset($columns['ip_ultima'])) {
-            $update['ip_ultima'] = Str::limit((string) $request->ip(), 45, '');
+        $bestIp = Str::limit((string) ($network['best_ip'] ?? ''), 45, '');
+        if (isset($columns['ip_ultima']) && $bestIp !== '') {
+            $update['ip_ultima'] = $bestIp;
+        }
+        if (isset($columns['meta_json'])) {
+            $update['meta_json'] = json_encode(
+                $this->mergePresenceMeta(is_array($existingMeta) ? $existingMeta : [], $network),
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            );
         }
         if (isset($columns['updated_at'])) {
             $update['updated_at'] = now();
         }
 
         return $update;
+    }
+
+    /**
+     * @param  array<string, mixed>  $equipo
+     * @param  array<string, int>  $columns
+     * @return array<string, mixed>|null
+     */
+    private function refreshPresenceForExistingEquipo(Request $request, array $equipo, array $columns): ?array
+    {
+        $equipoId = (int) ($equipo['id'] ?? 0);
+        if ($equipoId <= 0) {
+            return $equipo;
+        }
+
+        $update = $this->buildPresenceUpdate(
+            $request,
+            $columns,
+            is_array($equipo['meta_json'] ?? null) ? $equipo['meta_json'] : null
+        );
+        if ($update === []) {
+            return $equipo;
+        }
+
+        DB::table('pos_equipos')
+            ->where('id', '=', $equipoId)
+            ->update($update);
+
+        return $this->resolveById($equipoId);
+    }
+
+    /**
+     * @param  array<string, mixed>  $equipo
+     * @return array<string, mixed>|null
+     */
+    private function resolveAccessDirectiveForEquipo(array $equipo, string $tokenHash): ?array
+    {
+        $cached = $this->resolveCachedAccessDirective($tokenHash);
+        $storedState = $this->normalizeAccessDirectiveStatus((string) ($equipo['estado'] ?? ''));
+        $isDeleted = ($equipo['eliminado_en'] ?? null) !== null || $storedState === 'deleted';
+        $isActive = (bool) ($equipo['activo'] ?? true);
+        $isBlocked = !$isDeleted && (!$isActive || $storedState === 'blocked');
+
+        if (!$isDeleted && !$isBlocked) {
+            if ($cached !== null) {
+                $this->safeForgetAccessDirectivePayload($this->buildAccessDirectiveCacheKey($tokenHash));
+            }
+
+            return null;
+        }
+
+        $status = $isDeleted ? 'deleted' : 'blocked';
+        $equipoNombre = trim((string) ($equipo['nombre_visible'] ?? ''));
+        if ($equipoNombre === '') {
+            $equipoNombre = trim((string) ($equipo['nombre'] ?? ''));
+        }
+
+        return [
+            'status' => $status,
+            'reason' => $status,
+            'title' => trim((string) ($cached['title'] ?? '')) !== ''
+                ? trim((string) $cached['title'])
+                : $this->defaultAccessDirectiveTitle($status),
+            'message' => trim((string) ($cached['message'] ?? '')) !== ''
+                ? trim((string) $cached['message'])
+                : $this->defaultAccessDirectiveMessage($status),
+            'countdown' => max(1, (int) ($cached['countdown'] ?? self::ACCESS_LOCK_COUNTDOWN_SECONDS)),
+            'equipo_id' => (int) ($equipo['id'] ?? 0),
+            'equipo_codigo' => trim((string) ($equipo['codigo'] ?? '')) ?: null,
+            'equipo_nombre' => $equipoNombre !== '' ? $equipoNombre : null,
+            'created_at' => trim((string) ($cached['created_at'] ?? now()->format('Y-m-d H:i:s'))),
+            'expires_at' => trim((string) ($cached['expires_at'] ?? now()->addSeconds(self::ACCESS_DIRECTIVE_TTL_SECONDS)->format('Y-m-d H:i:s'))),
+            'source' => $cached !== null ? 'cache' : 'database',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveAccessDirectiveForTokenHash(string $tokenHash): ?array
+    {
+        if ($tokenHash === '') {
+            return null;
+        }
+
+        if (!Schema::hasTable('pos_equipos') || !Schema::hasColumn('pos_equipos', 'token_hash')) {
+            return $this->resolveCachedAccessDirective($tokenHash);
+        }
+
+        $columns = array_flip(Schema::getColumnListing('pos_equipos'));
+        $existing = $this->findByTokenHash($tokenHash, $columns);
+        if ($existing !== null) {
+            return $this->resolveAccessDirectiveForEquipo($existing, $tokenHash);
+        }
+
+        return $this->resolveCachedAccessDirective($tokenHash);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveCachedAccessDirective(string $tokenHash): ?array
+    {
+        if ($tokenHash === '') {
+            return null;
+        }
+
+        $payload = $this->safeReadAccessDirectivePayload($this->buildAccessDirectiveCacheKey($tokenHash));
+        if (!is_array($payload)) {
+            return null;
+        }
+
+        $status = $this->normalizeAccessDirectiveStatus((string) ($payload['status'] ?? $payload['reason'] ?? ''));
+        if ($status === null) {
+            return null;
+        }
+
+        return [
+            'status' => $status,
+            'reason' => $status,
+            'title' => trim((string) ($payload['title'] ?? '')) !== ''
+                ? trim((string) $payload['title'])
+                : $this->defaultAccessDirectiveTitle($status),
+            'message' => trim((string) ($payload['message'] ?? '')) !== ''
+                ? trim((string) $payload['message'])
+                : $this->defaultAccessDirectiveMessage($status),
+            'countdown' => max(1, (int) ($payload['countdown'] ?? self::ACCESS_LOCK_COUNTDOWN_SECONDS)),
+            'equipo_id' => isset($payload['equipo_id']) ? (int) $payload['equipo_id'] : 0,
+            'equipo_codigo' => trim((string) ($payload['equipo_codigo'] ?? '')) ?: null,
+            'equipo_nombre' => trim((string) ($payload['equipo_nombre'] ?? '')) ?: null,
+            'created_at' => trim((string) ($payload['created_at'] ?? now()->format('Y-m-d H:i:s'))),
+            'expires_at' => trim((string) ($payload['expires_at'] ?? now()->addSeconds(self::ACCESS_DIRECTIVE_TTL_SECONDS)->format('Y-m-d H:i:s'))),
+            'source' => 'cache',
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $directive
+     */
+    private function applyAccessDirectiveToRequest(Request $request, array $directive): void
+    {
+        $status = $this->normalizeAccessDirectiveStatus((string) ($directive['status'] ?? $directive['reason'] ?? ''));
+        if ($status === null) {
+            return;
+        }
+
+        $request->attributes->set('pos_equipo_access_directive', $directive);
+        $request->attributes->set('pos_equipo_inactivo', true);
+        $request->attributes->set('pos_equipo_access_status', $status);
+        if ($status === 'deleted') {
+            $request->attributes->set('pos_equipo_eliminado', true);
+        }
+    }
+
+    private function normalizeAccessDirectiveStatus(string $status): ?string
+    {
+        $value = Str::lower(trim($status));
+
+        return match ($value) {
+            'blocked', 'bloqueado', 'inactive', 'inactivo' => 'blocked',
+            'deleted', 'eliminado', 'removed', 'removido' => 'deleted',
+            default => null,
+        };
+    }
+
+    private function defaultAccessDirectiveTitle(string $status): string
+    {
+        return $status === 'deleted'
+            ? 'Equipo eliminado'
+            : 'Equipo bloqueado';
+    }
+
+    private function defaultAccessDirectiveMessage(string $status): string
+    {
+        return $status === 'deleted'
+            ? 'Este equipo fue eliminado del registro de seguridad. La sesion se cerrara automaticamente para proteger el sistema.'
+            : 'El acceso de este equipo fue bloqueado desde monitoreo de seguridad. La sesion se cerrara automaticamente para proteger el sistema.';
+    }
+
+    private function buildAccessDirectiveCacheKey(string $tokenHash): string
+    {
+        return self::ACCESS_DIRECTIVE_CACHE_PREFIX . $tokenHash;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function safeReadAccessDirectivePayload(string $cacheKey): ?array
+    {
+        try {
+            $payload = Cache::get($cacheKey);
+            if (is_array($payload)) {
+                return $payload;
+            }
+            if (is_string($payload) && trim($payload) !== '') {
+                $decoded = json_decode($payload, true);
+                return is_array($decoded) ? $decoded : null;
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function safeWriteAccessDirectivePayload(string $cacheKey, array $payload, int $ttlSeconds): void
+    {
+        try {
+            Cache::put($cacheKey, $payload, now()->addSeconds(max(60, $ttlSeconds)));
+        } catch (\Throwable) {
+            // Degradar sin romper el flujo si el cache no esta disponible.
+        }
+    }
+
+    private function safeForgetAccessDirectivePayload(string $cacheKey): void
+    {
+        try {
+            Cache::forget($cacheKey);
+        } catch (\Throwable) {
+            // Degradar sin romper el flujo si el cache no esta disponible.
+        }
+    }
+
+    /**
+     * @return array{best_ip:?string,source:?string,source_label:?string,observed_ips:array<int,string>,tailnet_context:bool,tailnet_ip:?string,lan_ip:?string,host:string,tailscale_user_login:?string}
+     */
+    private function resolveObservedNetworkContext(Request $request): array
+    {
+        $host = Str::lower(trim((string) $request->getHost()));
+        $tailscaleUserLogin = trim((string) (
+            $request->headers->get('x-tailscale-user-login')
+            ?: $request->headers->get('tailscale-user-login')
+            ?: ''
+        ));
+
+        $observed = [];
+        $append = function (array $ips, string $source) use (&$observed): void {
+            foreach ($ips as $ip) {
+                if ($ip === '') {
+                    continue;
+                }
+                $alreadySeen = false;
+                foreach ($observed as $candidate) {
+                    if (($candidate['ip'] ?? null) === $ip) {
+                        $alreadySeen = true;
+                        break;
+                    }
+                }
+                if ($alreadySeen) {
+                    continue;
+                }
+                $observed[] = [
+                    'ip' => $ip,
+                    'source' => $source,
+                ];
+            }
+        };
+
+        $append($this->parseIpHeaderList((string) $request->headers->get('x-forwarded-for', '')), 'x_forwarded_for');
+        $append($this->parseForwardedForHeader((string) $request->headers->get('forwarded', '')), 'forwarded');
+        $append($this->parseIpHeaderList((string) $request->headers->get('x-real-ip', '')), 'x_real_ip');
+        $append($this->parseIpHeaderList((string) $request->headers->get('cf-connecting-ip', '')), 'cf_connecting_ip');
+        $append($this->parseIpHeaderList((string) $request->ip()), 'request_ip');
+        $append($this->parseIpHeaderList((string) $request->server('REMOTE_ADDR', '')), 'remote_addr');
+
+        $tailnetContext = str_ends_with($host, '.ts.net') || $tailscaleUserLogin !== '';
+        $tailnetIp = null;
+        $lanIp = null;
+
+        foreach ($observed as $candidate) {
+            $ip = (string) ($candidate['ip'] ?? '');
+            if ($tailnetIp === null && $this->isTailscaleIp($ip)) {
+                $tailnetIp = $ip;
+                $tailnetContext = true;
+            }
+            if ($lanIp === null && $this->isPrivateNetworkIp($ip) && !$this->isTailscaleIp($ip)) {
+                $lanIp = $ip;
+            }
+        }
+
+        $best = $this->pickPreferredObservedIp($observed, $tailnetContext);
+        $bestIp = is_array($best) ? (string) ($best['ip'] ?? '') : '';
+        $source = is_array($best) ? (string) ($best['source'] ?? '') : '';
+
+        return [
+            'best_ip' => $bestIp !== '' ? $bestIp : null,
+            'source' => $source !== '' ? $source : null,
+            'source_label' => $bestIp !== '' ? $this->describeObservedIp($bestIp, $source) : null,
+            'observed_ips' => array_values(array_map(
+                static fn (array $candidate): string => (string) ($candidate['ip'] ?? ''),
+                $observed
+            )),
+            'tailnet_context' => $tailnetContext,
+            'tailnet_ip' => $tailnetIp,
+            'lan_ip' => $lanIp,
+            'host' => $host,
+            'tailscale_user_login' => $tailscaleUserLogin !== '' ? $tailscaleUserLogin : null,
+        ];
+    }
+
+    /**
+     * @param  array<int, array{ip:string,source:string}>  $observed
+     * @return array{ip:string,source:string}|null
+     */
+    private function pickPreferredObservedIp(array $observed, bool $tailnetContext): ?array
+    {
+        if ($tailnetContext) {
+            foreach ($observed as $candidate) {
+                $ip = (string) ($candidate['ip'] ?? '');
+                if ($this->isTailscaleIp($ip)) {
+                    return $candidate;
+                }
+            }
+        }
+
+        foreach ($observed as $candidate) {
+            $ip = (string) ($candidate['ip'] ?? '');
+            if (!$this->isIgnoredObservedIp($ip)) {
+                return $candidate;
+            }
+        }
+
+        return $observed[0] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $existingMeta
+     * @param  array{best_ip:?string,source:?string,source_label:?string,observed_ips:array<int,string>,tailnet_context:bool,tailnet_ip:?string,lan_ip:?string,host:string,tailscale_user_login:?string}  $network
+     * @return array<string, mixed>
+     */
+    private function mergePresenceMeta(array $existingMeta, array $network): array
+    {
+        $meta = $existingMeta;
+        $meta['network'] = array_filter([
+            'best_ip' => $network['best_ip'] ?? null,
+            'source' => $network['source'] ?? null,
+            'source_label' => $network['source_label'] ?? null,
+            'observed_ips' => $network['observed_ips'] ?? [],
+            'tailnet_context' => (bool) ($network['tailnet_context'] ?? false),
+            'tailnet_ip' => $network['tailnet_ip'] ?? null,
+            'lan_ip' => $network['lan_ip'] ?? null,
+            'host' => $network['host'] ?? null,
+            'tailscale_user_login' => $network['tailscale_user_login'] ?? null,
+            'updated_at' => now()->format('Y-m-d H:i:s'),
+        ], static function (mixed $value): bool {
+            if (is_array($value)) {
+                return $value !== [];
+            }
+
+            return $value !== null && $value !== '';
+        });
+
+        return $meta;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function parseIpHeaderList(string $value): array
+    {
+        if (trim($value) === '') {
+            return [];
+        }
+
+        return collect(explode(',', $value))
+            ->map(fn (string $candidate): ?string => $this->normalizeIpCandidate($candidate))
+            ->filter(static fn (?string $ip): bool => $ip !== null && $ip !== '')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function parseForwardedForHeader(string $value): array
+    {
+        if (trim($value) === '') {
+            return [];
+        }
+
+        $ips = [];
+        foreach (explode(',', $value) as $segment) {
+            foreach (explode(';', $segment) as $part) {
+                [$key, $rawValue] = array_pad(explode('=', $part, 2), 2, null);
+                if (Str::lower(trim((string) $key)) !== 'for') {
+                    continue;
+                }
+
+                $ip = $this->normalizeIpCandidate((string) $rawValue);
+                if ($ip !== null && $ip !== '') {
+                    $ips[] = $ip;
+                }
+            }
+        }
+
+        return array_values(array_unique($ips));
+    }
+
+    private function normalizeIpCandidate(string $value): ?string
+    {
+        $candidate = trim($value, " \t\n\r\0\x0B\"'");
+        if ($candidate === '' || str_contains(Str::lower($candidate), 'unknown')) {
+            return null;
+        }
+
+        if (str_contains($candidate, '%')) {
+            $candidate = explode('%', $candidate, 2)[0];
+        }
+
+        if (preg_match('/^\[(.+)\](?::\d+)?$/', $candidate, $matches) === 1) {
+            $candidate = $matches[1];
+        } elseif (preg_match('/^([0-9]{1,3}(?:\.[0-9]{1,3}){3}):\d+$/', $candidate, $matches) === 1) {
+            $candidate = $matches[1];
+        }
+
+        $candidate = trim($candidate, " \t\n\r\0\x0B\"'");
+        if (filter_var($candidate, FILTER_VALIDATE_IP) === false) {
+            return null;
+        }
+
+        return Str::lower($candidate);
+    }
+
+    private function isIgnoredObservedIp(string $ip): bool
+    {
+        if ($ip === '') {
+            return true;
+        }
+
+        return IpUtils::checkIp($ip, [
+            '0.0.0.0/32',
+            '127.0.0.0/8',
+            '169.254.0.0/16',
+            '::/128',
+            '::1/128',
+            'fe80::/10',
+        ]);
+    }
+
+    private function isTailscaleIp(string $ip): bool
+    {
+        if ($ip === '') {
+            return false;
+        }
+
+        return IpUtils::checkIp($ip, [
+            '100.64.0.0/10',
+            'fd7a:115c:a1e0::/48',
+        ]);
+    }
+
+    private function isPrivateNetworkIp(string $ip): bool
+    {
+        if ($ip === '' || $this->isIgnoredObservedIp($ip)) {
+            return false;
+        }
+
+        return IpUtils::checkIp($ip, [
+            '10.0.0.0/8',
+            '172.16.0.0/12',
+            '192.168.0.0/16',
+            'fc00::/7',
+        ]);
+    }
+
+    private function describeObservedIp(string $ip, string $source): string
+    {
+        if ($this->isTailscaleIp($ip)) {
+            return 'Tailnet';
+        }
+        if ($this->isPrivateNetworkIp($ip)) {
+            return 'LAN';
+        }
+
+        return match ($source) {
+            'x_forwarded_for', 'forwarded', 'x_real_ip', 'cf_connecting_ip' => 'Proxy',
+            'remote_addr' => 'Directa',
+            default => 'Actual',
+        };
     }
 
     /**

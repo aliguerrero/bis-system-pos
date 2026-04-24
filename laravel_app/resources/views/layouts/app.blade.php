@@ -72,6 +72,11 @@
     $quickRatesAutoUrl = $showQuickRates ? route('util.tasas.quick.auto') : '';
     $quickRatesManualUrl = $showQuickRates ? route('util.tasas.quick.manual') : '';
     $remoteEventsUrl = (! $isPosRoute || $hasAdminAccess) ? route('inventario.lector-remoto.desktop.eventos') : '';
+    $deviceAccessDirective = request()->attributes->get('pos_equipo_access_directive');
+    $deviceAccessStatus = is_array($deviceAccessDirective) ? trim((string) ($deviceAccessDirective['status'] ?? '')) : '';
+    $deviceAccessTitle = is_array($deviceAccessDirective) ? trim((string) ($deviceAccessDirective['title'] ?? '')) : '';
+    $deviceAccessMessage = is_array($deviceAccessDirective) ? trim((string) ($deviceAccessDirective['message'] ?? '')) : '';
+    $deviceAccessCountdown = is_array($deviceAccessDirective) ? (int) ($deviceAccessDirective['countdown'] ?? 0) : 0;
     $menuSections = [
         [
             'title' => 'Dashboards',
@@ -123,8 +128,7 @@
                 [
                     'label' => 'Clientes',
                     'icon' => 'bi-people',
-                    'route' => 'clientes.hub.index',
-                    'route_params' => ['tab' => 'panel-clientes'],
+                    'route' => 'clientes.maestro.index',
                     'active' => [
                         'clientes.hub.*',
                         'clientes.maestro.*',
@@ -234,6 +238,19 @@
     data-rates-quick-manual-url="{{ $quickRatesManualUrl }}"
     data-rates-quick-readonly="{{ $quickRatesReadOnly ? '1' : '0' }}"
     data-remote-events-url="{{ $remoteEventsUrl }}"
+    data-equipo-monitor-global-enabled="{{ $user !== null ? '1' : '0' }}"
+    data-equipo-monitor-agent-sessions-url="{{ $user !== null ? route('inventario.equipos-monitor.agent.sessions') : '' }}"
+    data-equipo-monitor-agent-offer-template="{{ $user !== null ? route('inventario.equipos-monitor.agent.offer', ['session' => '__ID__']) : '' }}"
+    data-equipo-monitor-agent-host-candidate-template="{{ $user !== null ? route('inventario.equipos-monitor.agent.host-candidate', ['session' => '__ID__']) : '' }}"
+    data-equipo-monitor-agent-close-template="{{ $user !== null ? route('inventario.equipos-monitor.agent.close', ['session' => '__ID__']) : '' }}"
+    data-device-access-guard-enabled="{{ $user !== null ? '1' : '0' }}"
+    data-device-access-status-url="{{ $user !== null ? route('device.access.status') : '' }}"
+    data-device-access-login-url="{{ route('login') }}"
+    data-device-access-logout-url="{{ $user !== null ? $logoutAction : '' }}"
+    data-device-access-initial-status="{{ $deviceAccessStatus }}"
+    data-device-access-initial-title="{{ $deviceAccessTitle }}"
+    data-device-access-initial-message="{{ $deviceAccessMessage }}"
+    data-device-access-initial-countdown="{{ $deviceAccessCountdown > 0 ? $deviceAccessCountdown : '' }}"
     data-can-manage-admin-requests="{{ $hasAdminAccess ? '1' : '0' }}"
     data-admin-request-dashboard-url="{{ $hasAdminAccess ? route('dashboard.pos-admin-requests.index') : '' }}"
     data-admin-request-approve-template="{{ $hasAdminAccess ? route('dashboard.pos-admin-requests.approve', ['posAdminRequest' => '__id__']) : '' }}"

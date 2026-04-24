@@ -1,15 +1,38 @@
 {
-  "_index-BrFFaJxY.js": {
-    "file": "assets/index-BrFFaJxY.js",
+  "__commonjsHelpers-CqkleIqs.js": {
+    "file": "assets/_commonjsHelpers-CqkleIqs.js",
+    "name": "_commonjsHelpers"
+  },
+  "_browser-CFmrAm1B.js": {
+    "file": "assets/browser-CFmrAm1B.js",
+    "name": "browser",
+    "imports": [
+      "__commonjsHelpers-CqkleIqs.js"
+    ]
+  },
+  "_browser-print-dispatch-C39BmZAr.js": {
+    "file": "assets/browser-print-dispatch-C39BmZAr.js",
+    "name": "browser-print-dispatch"
+  },
+  "_index-C90wyv3C.js": {
+    "file": "assets/index-C90wyv3C.js",
     "name": "index"
   },
-  "_leaflet-src-CyeLU35s.js": {
-    "file": "assets/leaflet-src-CyeLU35s.js",
+  "_inventory-number-format-28vrGC16.js": {
+    "file": "assets/inventory-number-format-28vrGC16.js",
+    "name": "inventory-number-format"
+  },
+  "_leaflet-src-Bbfz3w4-.js": {
+    "file": "assets/leaflet-src-Bbfz3w4-.js",
     "name": "leaflet-src",
     "isDynamicEntry": true,
     "imports": [
-      "_index-BrFFaJxY.js"
+      "__commonjsHelpers-CqkleIqs.js"
     ]
+  },
+  "_scanner-sound-BmZHysXm.js": {
+    "file": "assets/scanner-sound-BmZHysXm.js",
+    "name": "scanner-sound"
   },
   "node_modules/bootstrap-icons/font/fonts/bootstrap-icons.woff": {
     "file": "assets/bootstrap-icons-BOrJxbIo.woff",
@@ -40,7 +63,7 @@
     "src": "node_modules/leaflet/dist/images/marker-shadow.png"
   },
   "resources/css/app.css": {
-    "file": "assets/app-B4mkGuCF.css",
+    "file": "assets/app-DxIFxDtN.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -49,18 +72,339 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-iG6ZR7NZ.js",
+    "file": "assets/app-CDYjgamo.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
-    "imports": [
-      "_index-BrFFaJxY.js"
-    ],
     "dynamicImports": [
-      "_leaflet-src-CyeLU35s.js"
+      "resources/js/dashboard.jsx",
+      "resources/js/configuracion-maestras.js",
+      "resources/js/configuracion-sucursales.js",
+      "resources/js/configuracion-impresoras-pos.js",
+      "resources/js/configuracion-tickets-termicos.js",
+      "resources/js/configuracion-tickets-cierre-caja.js",
+      "resources/js/configuracion-tienda-online.js",
+      "resources/js/tienda-online-operacion.js",
+      "resources/js/productos.js",
+      "resources/js/inventario-hub.js",
+      "resources/js/inventario-componentes.js",
+      "resources/js/inventario-stock.js",
+      "resources/js/inventario-movimientos.js",
+      "resources/js/inventario-transferencias.js",
+      "resources/js/inventario-proveedores.js",
+      "resources/js/inventario-lector-remoto.js",
+      "resources/js/inventario-equipos-monitor.js",
+      "resources/js/inventario-equipos-agent.js",
+      "resources/js/inventario-etiquetas.js",
+      "resources/js/remote-scanner-bridge.js",
+      "resources/js/clientes.js",
+      "resources/js/seguridad-usuarios.js",
+      "resources/js/seguridad-roles.js",
+      "resources/js/seguridad-auditoria.js",
+      "resources/js/seguridad-intentos-acceso.js",
+      "resources/js/header-rates.js",
+      "resources/js/header-admin-requests.js",
+      "resources/js/ventas-panel.js",
+      "resources/js/ventas-hub.js",
+      "resources/js/module-hub.js",
+      "resources/js/ventas-administracion.js",
+      "resources/js/ventas-pagos.js",
+      "resources/js/ventas-cierre-z.js",
+      "resources/js/ventas-notas.js",
+      "resources/js/ventas-igtf.js",
+      "resources/js/reportes-ventas.js",
+      "resources/js/reportes-inventario.js",
+      "resources/js/reportes-finanzas.js",
+      "resources/js/tienda-publica.js",
+      "resources/js/tienda-delivery.js"
     ],
     "css": [
-      "assets/app-xCXTp6bu.css"
+      "assets/app-Bvv07Q1F.css"
+    ]
+  },
+  "resources/js/clientes.js": {
+    "file": "assets/clientes-DWwAwXsh.js",
+    "name": "clientes",
+    "src": "resources/js/clientes.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js",
+      "_browser-print-dispatch-C39BmZAr.js"
+    ]
+  },
+  "resources/js/configuracion-impresoras-pos.js": {
+    "file": "assets/configuracion-impresoras-pos-BTZOwkWG.js",
+    "name": "configuracion-impresoras-pos",
+    "src": "resources/js/configuracion-impresoras-pos.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/configuracion-maestras.js": {
+    "file": "assets/configuracion-maestras-DJtzi5e4.js",
+    "name": "configuracion-maestras",
+    "src": "resources/js/configuracion-maestras.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/configuracion-sucursales.js": {
+    "file": "assets/configuracion-sucursales-BiYImRT6.js",
+    "name": "configuracion-sucursales",
+    "src": "resources/js/configuracion-sucursales.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/configuracion-tickets-cierre-caja.js": {
+    "file": "assets/configuracion-tickets-cierre-caja-dPakdyWQ.js",
+    "name": "configuracion-tickets-cierre-caja",
+    "src": "resources/js/configuracion-tickets-cierre-caja.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/configuracion-tickets-termicos.js": {
+    "file": "assets/configuracion-tickets-termicos-CqTw3v0e.js",
+    "name": "configuracion-tickets-termicos",
+    "src": "resources/js/configuracion-tickets-termicos.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/configuracion-tienda-online.js": {
+    "file": "assets/configuracion-tienda-online-gV_6warV.js",
+    "name": "configuracion-tienda-online",
+    "src": "resources/js/configuracion-tienda-online.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_browser-CFmrAm1B.js",
+      "_index-C90wyv3C.js",
+      "__commonjsHelpers-CqkleIqs.js"
+    ]
+  },
+  "resources/js/dashboard.jsx": {
+    "file": "assets/dashboard-BGX_azh0.js",
+    "name": "dashboard",
+    "src": "resources/js/dashboard.jsx",
+    "isDynamicEntry": true
+  },
+  "resources/js/header-admin-requests.js": {
+    "file": "assets/header-admin-requests-B5cvFe4u.js",
+    "name": "header-admin-requests",
+    "src": "resources/js/header-admin-requests.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/header-rates.js": {
+    "file": "assets/header-rates-CI74zffd.js",
+    "name": "header-rates",
+    "src": "resources/js/header-rates.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/inventario-componentes.js": {
+    "file": "assets/inventario-componentes-C-PoIQ9y.js",
+    "name": "inventario-componentes",
+    "src": "resources/js/inventario-componentes.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js",
+      "_inventory-number-format-28vrGC16.js"
+    ]
+  },
+  "resources/js/inventario-equipos-agent.js": {
+    "file": "assets/inventario-equipos-agent-DvTjIwkK.js",
+    "name": "inventario-equipos-agent",
+    "src": "resources/js/inventario-equipos-agent.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/inventario-equipos-monitor.js": {
+    "file": "assets/inventario-equipos-monitor-xuI7cZbe.js",
+    "name": "inventario-equipos-monitor",
+    "src": "resources/js/inventario-equipos-monitor.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/inventario-etiquetas.js": {
+    "file": "assets/inventario-etiquetas-CfPUnyyV.js",
+    "name": "inventario-etiquetas",
+    "src": "resources/js/inventario-etiquetas.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/inventario-hub.js": {
+    "file": "assets/inventario-hub-BuqJa0A9.js",
+    "name": "inventario-hub",
+    "src": "resources/js/inventario-hub.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/inventario-lector-remoto.js": {
+    "file": "assets/inventario-lector-remoto-DOtKdo1K.js",
+    "name": "inventario-lector-remoto",
+    "src": "resources/js/inventario-lector-remoto.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_browser-CFmrAm1B.js",
+      "_scanner-sound-BmZHysXm.js",
+      "__commonjsHelpers-CqkleIqs.js"
+    ]
+  },
+  "resources/js/inventario-movimientos.js": {
+    "file": "assets/inventario-movimientos-DpL4-8p4.js",
+    "name": "inventario-movimientos",
+    "src": "resources/js/inventario-movimientos.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js",
+      "_inventory-number-format-28vrGC16.js"
+    ]
+  },
+  "resources/js/inventario-proveedores.js": {
+    "file": "assets/inventario-proveedores-DY4jT9TH.js",
+    "name": "inventario-proveedores",
+    "src": "resources/js/inventario-proveedores.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/inventario-stock.js": {
+    "file": "assets/inventario-stock-WOPisLkh.js",
+    "name": "inventario-stock",
+    "src": "resources/js/inventario-stock.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js",
+      "_inventory-number-format-28vrGC16.js"
+    ]
+  },
+  "resources/js/inventario-transferencias.js": {
+    "file": "assets/inventario-transferencias-C6j3B0Cc.js",
+    "name": "inventario-transferencias",
+    "src": "resources/js/inventario-transferencias.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js",
+      "_inventory-number-format-28vrGC16.js"
+    ]
+  },
+  "resources/js/module-hub.js": {
+    "file": "assets/module-hub-CSFeMZpn.js",
+    "name": "module-hub",
+    "src": "resources/js/module-hub.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/productos.js": {
+    "file": "assets/productos-9hw651gE.js",
+    "name": "productos",
+    "src": "resources/js/productos.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js",
+      "_inventory-number-format-28vrGC16.js"
+    ]
+  },
+  "resources/js/remote-scanner-bridge.js": {
+    "file": "assets/remote-scanner-bridge-V17WbkUf.js",
+    "name": "remote-scanner-bridge",
+    "src": "resources/js/remote-scanner-bridge.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/reportes-finanzas.js": {
+    "file": "assets/reportes-finanzas-C-UG2tib.js",
+    "name": "reportes-finanzas",
+    "src": "resources/js/reportes-finanzas.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-C90wyv3C.js"
+    ]
+  },
+  "resources/js/reportes-inventario.js": {
+    "file": "assets/reportes-inventario-BMEwh1Yj.js",
+    "name": "reportes-inventario",
+    "src": "resources/js/reportes-inventario.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-C90wyv3C.js",
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/reportes-ventas.js": {
+    "file": "assets/reportes-ventas-sL_-Kan4.js",
+    "name": "reportes-ventas",
+    "src": "resources/js/reportes-ventas.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-C90wyv3C.js",
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/seguridad-auditoria.js": {
+    "file": "assets/seguridad-auditoria-BDjPmftJ.js",
+    "name": "seguridad-auditoria",
+    "src": "resources/js/seguridad-auditoria.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/seguridad-intentos-acceso.js": {
+    "file": "assets/seguridad-intentos-acceso-DZ9DOBR0.js",
+    "name": "seguridad-intentos-acceso",
+    "src": "resources/js/seguridad-intentos-acceso.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/seguridad-roles.js": {
+    "file": "assets/seguridad-roles-CdD6HtTE.js",
+    "name": "seguridad-roles",
+    "src": "resources/js/seguridad-roles.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/seguridad-usuarios.js": {
+    "file": "assets/seguridad-usuarios-DD4KVOov.js",
+    "name": "seguridad-usuarios",
+    "src": "resources/js/seguridad-usuarios.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_scanner-sound-BmZHysXm.js"
+    ]
+  },
+  "resources/js/ticket-print-browser.js": {
+    "file": "assets/ticket-print-browser-CISbdemN.js",
+    "name": "ticket-print-browser",
+    "src": "resources/js/ticket-print-browser.js",
+    "isEntry": true,
+    "imports": [
+      "_index-C90wyv3C.js",
+      "__commonjsHelpers-CqkleIqs.js",
+      "_browser-CFmrAm1B.js"
+    ]
+  },
+  "resources/js/tienda-delivery.js": {
+    "file": "assets/tienda-delivery-BIhNwIpD.js",
+    "name": "tienda-delivery",
+    "src": "resources/js/tienda-delivery.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/tienda-online-operacion.js": {
+    "file": "assets/tienda-online-operacion-CVq9HwT_.js",
+    "name": "tienda-online-operacion",
+    "src": "resources/js/tienda-online-operacion.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/tienda-publica.js": {
+    "file": "assets/tienda-publica-CPpuRvYq.js",
+    "name": "tienda-publica",
+    "src": "resources/js/tienda-publica.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js",
+      "_scanner-sound-BmZHysXm.js"
+    ],
+    "dynamicImports": [
+      "_leaflet-src-Bbfz3w4-.js"
+    ],
+    "css": [
+      "assets/tienda-publica-CqzSHIH7.css"
     ],
     "assets": [
       "assets/marker-icon-2x-_ZA0WGCc.png",
@@ -70,13 +414,53 @@
       "assets/layers-2x-Bpkbi35X.png"
     ]
   },
-  "resources/js/ticket-print-browser.js": {
-    "file": "assets/ticket-print-browser-CHG_E_Jb.js",
-    "name": "ticket-print-browser",
-    "src": "resources/js/ticket-print-browser.js",
-    "isEntry": true,
+  "resources/js/ventas-administracion.js": {
+    "file": "assets/ventas-administracion-C6YOlhId.js",
+    "name": "ventas-administracion",
+    "src": "resources/js/ventas-administracion.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/ventas-cierre-z.js": {
+    "file": "assets/ventas-cierre-z-BxzapJcb.js",
+    "name": "ventas-cierre-z",
+    "src": "resources/js/ventas-cierre-z.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/ventas-hub.js": {
+    "file": "assets/ventas-hub-2KMpPB7j.js",
+    "name": "ventas-hub",
+    "src": "resources/js/ventas-hub.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/ventas-igtf.js": {
+    "file": "assets/ventas-igtf-CvQMlccx.js",
+    "name": "ventas-igtf",
+    "src": "resources/js/ventas-igtf.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/ventas-notas.js": {
+    "file": "assets/ventas-notas-Cu4YVpLw.js",
+    "name": "ventas-notas",
+    "src": "resources/js/ventas-notas.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/ventas-pagos.js": {
+    "file": "assets/ventas-pagos-c3HTb60z.js",
+    "name": "ventas-pagos",
+    "src": "resources/js/ventas-pagos.js",
+    "isDynamicEntry": true
+  },
+  "resources/js/ventas-panel.js": {
+    "file": "assets/ventas-panel-Dm3CXT_R.js",
+    "name": "ventas-panel",
+    "src": "resources/js/ventas-panel.js",
+    "isDynamicEntry": true,
     "imports": [
-      "_index-BrFFaJxY.js"
+      "_browser-CFmrAm1B.js",
+      "_browser-print-dispatch-C39BmZAr.js",
+      "_index-C90wyv3C.js",
+      "_scanner-sound-BmZHysXm.js",
+      "__commonjsHelpers-CqkleIqs.js"
     ]
   }
 }

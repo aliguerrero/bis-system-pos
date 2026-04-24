@@ -133,6 +133,56 @@ class RoleBasedLoginRedirectTest extends TestCase
         $kernel->terminate($request, $response);
     }
 
+    public function test_cashier_login_with_blocked_device_redirects_to_pos_lock_instead_of_registration(): void
+    {
+        $this->createUserWithRole(
+            username: 'cajero02',
+            email: 'cajero02@example.test',
+            password: 'CajaSegura123',
+            roleId: 3
+        );
+
+        $token = 'token-pos-blocked-abcdefghijklmnopqrstuvwxyz';
+        $registry = $this->createMock(PosEquipoRegistry::class);
+        $registry
+            ->expects($this->once())
+            ->method('extractToken')
+            ->willReturn($token);
+        $registry
+            ->expects($this->once())
+            ->method('resolve')
+            ->willReturn(null);
+        $registry
+            ->expects($this->once())
+            ->method('resolveAccessDirective')
+            ->willReturn([
+                'status' => 'blocked',
+                'title' => 'Equipo bloqueado',
+                'message' => 'El acceso de este equipo fue bloqueado desde monitoreo de seguridad.',
+                'countdown' => 10,
+            ]);
+
+        $this->app->instance(PosEquipoRegistry::class, $registry);
+
+        $kernel = $this->app->make(Kernel::class);
+        $request = Request::create('/login', 'POST', [
+            'login' => 'cajero02',
+            'password' => 'CajaSegura123',
+        ], [
+            'pos_equipo_token' => $token,
+        ], [], [
+            'HTTP_HOST' => 'localhost',
+        ]);
+
+        $response = $kernel->handle($request);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(route('ventas.panel.index'), $response->headers->get('Location'));
+        $this->assertNotSame(route('device.register'), $response->headers->get('Location'));
+
+        $kernel->terminate($request, $response);
+    }
+
     public function test_delivery_login_redirects_to_delivery_panel_without_pos_device_requirement(): void
     {
         $this->createUserWithRole(

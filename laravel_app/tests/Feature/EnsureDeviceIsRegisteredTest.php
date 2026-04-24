@@ -98,6 +98,43 @@ class EnsureDeviceIsRegisteredTest extends TestCase
         $this->assertFalse($request->session()->has('device_registration_passkey'));
     }
 
+    public function test_blocked_device_continues_request_to_render_security_lock(): void
+    {
+        $registry = $this->createMock(PosEquipoRegistry::class);
+        $registry
+            ->expects($this->once())
+            ->method('extractToken')
+            ->willReturn('token-abcdefghijklmnopqrstuvwxyz123456');
+        $registry
+            ->expects($this->once())
+            ->method('resolve')
+            ->willReturn(null);
+        $registry
+            ->expects($this->once())
+            ->method('resolveAccessDirective')
+            ->willReturn([
+                'status' => 'blocked',
+                'title' => 'Equipo bloqueado',
+                'message' => 'Sesion forzada por seguridad.',
+                'countdown' => 10,
+            ]);
+
+        $userAccess = $this->createStub(UserAccessService::class);
+        $middleware = new EnsureDeviceIsRegistered($registry, $userAccess);
+        $request = Request::create('http://localhost/ventas', 'GET');
+        $request->setLaravelSession($this->makeSession([
+            'device_registration_pending' => true,
+            'device_registration_passkey' => 'test-passkey',
+            'pos_equipo_token' => 'token-abcdefghijklmnopqrstuvwxyz123456',
+        ]));
+
+        $response = $middleware->handle($request, fn () => response('ok'));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertFalse($request->session()->has('device_registration_pending'));
+        $this->assertFalse($request->session()->has('device_registration_passkey'));
+    }
+
     /**
      * @param  array<string, mixed>  $values
      */

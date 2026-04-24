@@ -44,6 +44,7 @@
     data-credit-pay-url-template="{{ route('ventas.creditos.pay', ['credito' => '__id__']) }}"
     data-reservas-sync-url="{{ route('ventas.panel.reservas.sync') }}"
     data-stock-live-url="{{ route('ventas.panel.stock.live') }}"
+    data-monitor-frame-url="{{ route('ventas.panel.monitor-frame') }}"
     data-finalize-url="{{ route('ventas.panel.finalize') }}"
     data-print-url-template="{{ route('ventas.panel.print', ['venta' => '__id__']) }}"
     data-customer-store-url="{{ route('ventas.panel.customers.store') }}"

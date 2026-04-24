@@ -1,5 +1,6 @@
 ﻿import QRCode from 'qrcode';
 import { launchBrowserPrintFrame } from './browser-print-dispatch';
+import { toJpeg } from 'html-to-image';
 import { playScannerSound } from './scanner-sound';
 
 
@@ -48,6 +49,7 @@ if (root) {
             creditPayTemplate: String(root.dataset.creditPayUrlTemplate || ''),
             reservasSync: String(root.dataset.reservasSyncUrl || ''),
             stockLive: String(root.dataset.stockLiveUrl || ''),
+            monitorFrame: String(root.dataset.monitorFrameUrl || ''),
             finalize: String(root.dataset.finalizeUrl || ''),
             printTemplate: String(root.dataset.printUrlTemplate || ''),
             customerStore: String(root.dataset.customerStoreUrl || ''),
@@ -2666,6 +2668,113 @@ if (root) {
                 headers['X-CSRF-TOKEN'] = csrfToken;
             }
             return headers;
+        };
+        const monitorPreview = {
+            timer: 0,
+            busy: false,
+        };
+        const canSendPosMonitorPreview = () => {
+            if (!canUsePos || urls.monitorFrame === '') return false;
+            if (document.visibilityState && document.visibilityState !== 'visible') return false;
+            if (navigator.onLine === false) return false;
+            return Number(state.options?.equipo?.id || 0) > 0;
+        };
+        const resolvePosMonitorCaptureTarget = () => {
+            const candidates = [ui.layout, root.querySelector('.js-pos-layout'), root];
+            return candidates.find((node) => (
+                node instanceof HTMLElement
+                && node.offsetWidth >= 320
+                && node.offsetHeight >= 240
+            )) || null;
+        };
+        const describePosMonitorScreen = () => {
+            const modalTitle = document.querySelector('.modal.show .modal-title');
+            const modalText = modalTitle instanceof HTMLElement ? String(modalTitle.textContent || '').trim() : '';
+            if (modalText !== '') {
+                return modalText;
+            }
+            return 'Punto de venta';
+        };
+        const describePosMonitorActivity = () => {
+            const modalTitle = document.querySelector('.modal.show .modal-title');
+            const modalText = modalTitle instanceof HTMLElement ? String(modalTitle.textContent || '').trim() : '';
+            if (modalText !== '') {
+                return `Modal activo: ${modalText}`;
+            }
+
+            const items = Number(state.cart?.size || 0);
+            const total = String(ui.total?.textContent || '').trim();
+            if (items > 0) {
+                return `${items} item(s) en ticket${total !== '' ? ` | Total ${total}` : ''}`;
+            }
+
+            const search = String(ui.search?.value || '').trim();
+            if (search !== '') {
+                return `Buscando: ${search}`;
+            }
+
+            return 'Esperando operaciones de caja';
+        };
+        const stopPosMonitorPreview = () => {
+            window.clearInterval(monitorPreview.timer);
+            monitorPreview.timer = 0;
+            monitorPreview.busy = false;
+        };
+        const capturePosMonitorPreview = async () => {
+            if (monitorPreview.busy || !canSendPosMonitorPreview()) {
+                return;
+            }
+
+            const target = resolvePosMonitorCaptureTarget();
+            if (!(target instanceof HTMLElement)) {
+                return;
+            }
+
+            monitorPreview.busy = true;
+            try {
+                const backgroundColor = getComputedStyle(document.body).backgroundColor || '#0f172a';
+                const dataUrl = await toJpeg(target, {
+                    quality: 0.46,
+                    pixelRatio: 0.62,
+                    cacheBust: false,
+                    backgroundColor,
+                    width: Math.max(320, target.clientWidth || target.offsetWidth || 1280),
+                    height: Math.max(240, target.clientHeight || target.offsetHeight || 720),
+                });
+                if (typeof dataUrl !== 'string' || dataUrl.length < 120 || dataUrl.length > 9000000) {
+                    return;
+                }
+
+                await fetch(urls.monitorFrame, {
+                    method: 'POST',
+                    headers: buildJsonHeaders(true),
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        frame_data_url: dataUrl,
+                        screen: describePosMonitorScreen(),
+                        activity: describePosMonitorActivity(),
+                        route: `${window.location.pathname}${window.location.hash || ''}`,
+                        viewport_width: Math.max(1, window.innerWidth || 1),
+                        viewport_height: Math.max(1, window.innerHeight || 1),
+                    }),
+                });
+            } catch {
+                // Silently skip preview errors to keep checkout fluid.
+            } finally {
+                monitorPreview.busy = false;
+            }
+        };
+        const startPosMonitorPreview = () => {
+            stopPosMonitorPreview();
+            if (!canUsePos || urls.monitorFrame === '') {
+                return;
+            }
+            window.setTimeout(() => {
+                void capturePosMonitorPreview();
+            }, 1400);
+            monitorPreview.timer = window.setInterval(() => {
+                void capturePosMonitorPreview();
+            }, 3500);
         };
         const approvalStates = new Map();
         const approvalToneClasses = ['is-pending', 'is-approved', 'is-rejected', 'is-expired', 'is-warning'];
@@ -17735,6 +17844,7 @@ if (root) {
                 clearAuthRecoveryTimer();
                 stopRateAlertPolling();
                 stopAdminRequestNotificationsPolling();
+                stopPosMonitorPreview();
                 flushPosStateOnExit();
                 resolvePendingRatesAutoGuard({ allowed: false });
             });
@@ -17742,6 +17852,7 @@ if (root) {
                 clearAuthRecoveryTimer();
                 stopRateAlertPolling();
                 stopAdminRequestNotificationsPolling();
+                stopPosMonitorPreview();
                 flushPosStateOnExit();
                 resolvePendingRatesAutoGuard({ allowed: false });
             });
@@ -17750,9 +17861,17 @@ if (root) {
                 state.exitBypassNavigationGuard = false;
                 syncAdminRequestBrowserPermission();
                 syncAdminRequestsBrowserButton();
+                startPosMonitorPreview();
                 if (!state.authLost) {
                     startAdminRequestNotificationsPolling();
                 }
+            });
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    startPosMonitorPreview();
+                    return;
+                }
+                stopPosMonitorPreview();
             });
 
             armBackNavigationGuard();
@@ -17841,6 +17960,8 @@ if (root) {
             }
             if (!state.options.equipo || Number(state.options.equipo.id || 0) <= 0) {
                 notify('warning', 'No se pudo resolver el equipo POS de este dispositivo.');
+            } else {
+                startPosMonitorPreview();
             }
         };
 
